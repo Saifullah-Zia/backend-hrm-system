@@ -114,6 +114,18 @@ public class EmployeeProfileController {
         return ResponseEntity.ok(employeeProfileService.update(id, dto));
     }
 
+    @GetMapping("/{id}/delete-check")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    public ResponseEntity<Map<String, Object>> deleteCheck(@PathVariable Long id) {
+        return ResponseEntity.ok(employeeProfileService.deleteCheck(id));
+    }
+
+    @PatchMapping("/{id}/status")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    public ResponseEntity<EmployeeProfileDto> updateStatus(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        return ResponseEntity.ok(employeeProfileService.updateStatus(id, body.get("status")));
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
     public ResponseEntity<String> delete(@PathVariable Long id) {

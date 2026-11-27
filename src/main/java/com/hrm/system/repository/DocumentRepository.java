@@ -36,6 +36,8 @@ public interface DocumentRepository extends JpaRepository<Document, Long> {
 
     long countByEmployeeProfile_IdAndStatusNot(Long employeeId, DocumentStatus status);
 
+    long countByEmployeeProfile_Id(Long employeeId);
+
     void deleteByEmployeeProfile_Id(Long employeeProfileId);
 
     @Query("SELECT d FROM Document d JOIN FETCH d.employeeProfile LEFT JOIN FETCH d.uploadedBy " +

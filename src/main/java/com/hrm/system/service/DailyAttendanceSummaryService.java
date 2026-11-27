@@ -222,7 +222,7 @@ public class DailyAttendanceSummaryService {
     String subject(Map<String, Object> s) {
         LocalDate date = (LocalDate) s.get("date");
         if (!(Boolean) s.get("workingDay")) {
-            return "Attendance – " + date.format(SHORT_DAY) + " (" + s.get("dayNote") + ")";
+            return "Attendance, " + date.format(SHORT_DAY) + " (" + s.get("dayNote") + ")";
         }
         List<String> parts = new ArrayList<>();
         int absent = list(s, "absent").size();
@@ -231,7 +231,7 @@ public class DailyAttendanceSummaryService {
         if (absent > 0) parts.add(absent + " absent");
         if (late > 0) parts.add(late + " late");
         if (forgot > 0) parts.add(forgot + " forgot check-out");
-        return "Attendance – " + date.format(SHORT_DAY) + ": " + (parts.isEmpty() ? "everyone on time ✓" : String.join(", ", parts));
+        return "Attendance, " + date.format(SHORT_DAY) + ": " + (parts.isEmpty() ? "everyone on time ✓" : String.join(", ", parts));
     }
 
     String notificationText(Map<String, Object> s) {
@@ -256,7 +256,7 @@ public class DailyAttendanceSummaryService {
          .append("<div style=\"padding:20px 24px\">");
 
         if (!(Boolean) s.get("workingDay")) {
-            b.append("<p>").append(esc(String.valueOf(s.get("dayNote")))).append(" — no shift was expected.</p>");
+            b.append("<p>").append(esc(String.valueOf(s.get("dayNote")))).append(": no shift was expected.</p>");
         } else {
             b.append("<table role=\"presentation\" width=\"100%\" style=\"border-collapse:separate;border-spacing:6px;margin:0 -6px 8px\"><tr>")
              .append(stat("Present", String.valueOf(s.get("present")), "#047857"))
@@ -269,7 +269,7 @@ public class DailyAttendanceSummaryService {
             section(b, "Late", "#b45309", list(s, "late"), r -> "checked in " + r.get("checkIn")
                     + (r.get("minutesLate") != null ? " · " + r.get("minutesLate") + " min after shift start" : ""));
             section(b, "Forgot to check out", "#6d28d9", list(s, "forgotCheckOut"),
-                    r -> "checked in " + (r.get("checkIn") != null ? r.get("checkIn") : "—") + " · closed automatically");
+                    r -> (r.get("checkIn") != null ? "checked in " + r.get("checkIn") : "check-in time missing") + " · closed automatically");
             section(b, "On leave", "#0369a1", list(s, "onLeave"), r -> Boolean.TRUE.equals(r.get("unpaid")) ? "unpaid" : "");
             section(b, "No attendance record", "#4b5563", list(s, "noRecord"), r -> "check this person's attendance");
 

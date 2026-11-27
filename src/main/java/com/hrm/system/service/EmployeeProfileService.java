@@ -290,13 +290,54 @@ public class EmployeeProfileService {
     }
 
     // ─────────────────────────────────────────────────────
-    // DELETE — cascades through resignations → offboarding tasks
+    // DELETE CHECK: deleting a profile also removes its documents and
+    // resignation records, so those block the delete.
+    // ─────────────────────────────────────────────────────
+    @Transactional(readOnly = true)
+    public java.util.Map<String, Object> deleteCheck(Long id) {
+        employeeProfileRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee profile not found"));
+        java.util.List<String> records = new java.util.ArrayList<>();
+        long docs = documentRepository.countByEmployeeProfile_Id(id);
+        if (docs > 0) records.add(docs + (docs == 1 ? " document" : " documents"));
+        long resignations = resignationRepository.findByEmployeeProfile_Id(id).size();
+        if (resignations > 0) records.add(resignations + (resignations == 1 ? " resignation record" : " resignation records"));
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("canDelete", records.isEmpty());
+        result.put("records", records);
+        return result;
+    }
+
+    /** Changes only the employment status (Active, Inactive, Terminated); nothing else on the profile. */
+    @Transactional
+    public EmployeeProfileDto updateStatus(Long id, String status) {
+        EmployeeProfile profile = employeeProfileRepository.findById(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Employee profile not found"));
+        com.hrm.system.model.EmploymentStatus next;
+        try {
+            next = com.hrm.system.model.EmploymentStatus.valueOf(status == null ? "" : status.trim().toUpperCase());
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Status must be ACTIVE, INACTIVE or TERMINATED");
+        }
+        profile.setEmploymentStatus(next);
+        return toDto(employeeProfileRepository.save(profile), false);
+    }
+
+    // ─────────────────────────────────────────────────────
+    // DELETE: only for profiles without documents or resignations
     // ─────────────────────────────────────────────────────
     @Transactional
     public void delete(Long id) {
         EmployeeProfile profile = employeeProfileRepository.findById(id)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Employee profile not found with ID: " + id));
+        @SuppressWarnings("unchecked")
+        java.util.List<String> records = (java.util.List<String>) deleteCheck(id).get("records");
+        if (!records.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT,
+                    "This profile has " + String.join(" and ", records)
+                            + ", which deleting would erase. Mark the employee as Inactive or Terminated instead.");
+        }
 
         // 1. Resignations → offboarding tasks
         List<Resignation> resignations = resignationRepository.findByEmployeeProfile_Id(id);

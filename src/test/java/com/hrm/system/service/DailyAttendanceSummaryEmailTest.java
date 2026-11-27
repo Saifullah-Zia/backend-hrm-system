@@ -42,8 +42,8 @@ class DailyAttendanceSummaryEmailTest {
 
     @Test
     void subjectSummarisesProblems() {
-        assertEquals("Attendance – Thu 26 Nov: 2 absent, 1 late, 1 forgot check-out", service.subject(summary(true)));
-        assertEquals("Attendance – Thu 26 Nov (Weekend)", service.subject(summary(false)));
+        assertEquals("Attendance, Thu 26 Nov: 2 absent, 1 late, 1 forgot check-out", service.subject(summary(true)));
+        assertEquals("Attendance, Thu 26 Nov (Weekend)", service.subject(summary(false)));
     }
 
     @Test
