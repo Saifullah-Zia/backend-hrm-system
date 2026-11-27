@@ -189,14 +189,14 @@ public class AttendanceService {
     // ── Biometric device: check-in (no web-access guard) ─────────────────────
     // Called exclusively by the Hikvision webhook. Biometric employees have
     // webCheckInAllowed = false, so the regular checkIn() would throw. This
-    // method stamps the current PKT time without consulting that flag.
+    // method records the device scan time without consulting that flag.
 
     @Transactional
-    public AttendanceDto biometricCheckIn(Long userId) {
+    public AttendanceDto biometricCheckIn(Long userId, ZonedDateTime scanTime) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new EntityNotFoundException("User not found: " + userId));
 
-        ZonedDateTime nowPKT   = ZonedDateTime.now(AppTimeZone.PKT);
+        ZonedDateTime nowPKT   = scanTime.withZoneSameInstant(AppTimeZone.PKT);
         LocalDate     todayPKT = nowPKT.toLocalDate();
 
         Optional<Attendance> existingOpt = attendanceRepository.findByUserIdAndDate(userId, todayPKT);
@@ -217,11 +217,11 @@ public class AttendanceService {
     // ── Biometric device: check-out (no web-access guard) ────────────────────
     // Called exclusively by the Hikvision webhook. Biometric employees have
     // webCheckInAllowed = false, so the regular checkOut() would throw. This
-    // method stamps the current PKT time without consulting that flag.
+    // method records the device scan time without consulting that flag.
 
     @Transactional
-    public AttendanceDto biometricCheckOut(Long userId) {
-        ZonedDateTime nowPKT = ZonedDateTime.now(AppTimeZone.PKT);
+    public AttendanceDto biometricCheckOut(Long userId, ZonedDateTime scanTime) {
+        ZonedDateTime nowPKT = scanTime.withZoneSameInstant(AppTimeZone.PKT);
         System.out.println("Biometric check-out for user ID: " + userId + ", PKT: " + nowPKT);
 
         // Same fix as checkOut(): only ever close a record that has a real
@@ -233,6 +233,10 @@ public class AttendanceService {
 
         if (attendance.getCheckOut() != null) {
             throw new IllegalStateException("Already checked out");
+        }
+        // A replayed scan from before the check-in cannot be the check-out.
+        if (!nowPKT.toLocalDateTime().isAfter(attendance.getCheckIn())) {
+            throw new IllegalStateException("Scan is not after the check-in");
         }
 
         attendance.setCheckOut(nowPKT.toLocalDateTime());

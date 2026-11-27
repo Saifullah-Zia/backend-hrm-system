@@ -30,7 +30,6 @@ public class HikvisionWebhookController {
     @org.springframework.beans.factory.annotation.Value("${office.allowed.ips:58.65.129.12}")
     private String allowedOfficeIps;
 
-    private static final DateTimeFormatter EVENT_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     public HikvisionWebhookController(EmployeeProfileRepository employeeProfileRepository,
                                       AttendanceRepository attendanceRepository,
@@ -117,8 +116,11 @@ public class HikvisionWebhookController {
 
             // Parse event timestamp to determine date
             String dateTime = rootNode.has("dateTime") ? rootNode.get("dateTime").asText() : null;
-            LocalDate eventDate = parseEventDate(dateTime);
-            System.out.println("Processing attendance for employee ID: " + employeeId + ", user ID: " + userId + ", event date: " + eventDate + ", device timestamp: " + dateTime);
+            // The scan time from the device, not the moment the event reached us.
+            java.time.ZonedDateTime receivedAt = java.time.ZonedDateTime.now(com.hrm.system.config.AppTimeZone.PKT);
+            java.time.ZonedDateTime scanTime = com.hrm.system.util.BiometricEventTime.resolve(dateTime, receivedAt);
+            LocalDate eventDate = scanTime.toLocalDate();
+            System.out.println("Processing attendance for employee ID: " + employeeId + ", user ID: " + userId + ", scan time: " + scanTime + ", received: " + receivedAt + ", device timestamp: " + dateTime);
 
             // Check if already checked in today
             boolean alreadyCheckedIn = attendanceRepository
@@ -132,7 +134,7 @@ public class HikvisionWebhookController {
                 // false, so calling the web checkOut() here would throw and the
                 // checkout would silently never be persisted.
                 try {
-                    attendanceService.biometricCheckOut(userId);
+                    attendanceService.biometricCheckOut(userId, scanTime);
                     return ResponseEntity.ok("Check-out recorded for employee ID: " + employeeId);
                 } catch (IllegalStateException e) {
                     // Already checked out earlier today (e.g. 3rd+ scan of the day) - not an error,
@@ -143,15 +145,15 @@ public class HikvisionWebhookController {
             } else {
                 // Check in — use the biometric-safe path for the same reason as above.
                 try {
-                    attendanceService.biometricCheckIn(userId);
+                    attendanceService.biometricCheckIn(userId, scanTime);
                     return ResponseEntity.ok("Check-in recorded for employee ID: " + employeeId);
                 } catch (IllegalStateException e) {
                     // If check-in fails due to pending check-out from previous day, check out first then check in
                     if (e.getMessage().contains("Please check out from your previous shift first")) {
                         System.out.println("Pending check-out from previous day, checking out first then checking in");
                         try {
-                            attendanceService.biometricCheckOut(userId);
-                            attendanceService.biometricCheckIn(userId);
+                            attendanceService.biometricCheckOut(userId, scanTime);
+                            attendanceService.biometricCheckIn(userId, scanTime);
                             return ResponseEntity.ok("Check-out then check-in recorded for employee ID: " + employeeId);
                         } catch (IllegalStateException e2) {
                             System.out.println("Ignoring duplicate scan after auto check-out: " + e2.getMessage());
@@ -182,23 +184,4 @@ public class HikvisionWebhookController {
         return com.hrm.system.util.IpUtil.isAllowedIp(com.hrm.system.util.IpUtil.getClientIp(request), allowedOfficeIps, false);
     }
 
-    private LocalDate parseEventDate(String timestamp) {
-        if (timestamp == null || timestamp.isBlank()) {
-            return LocalDate.now();
-        }
-        try {
-            // Try ISO 8601 format first (Hikvision format: 2024-09-05T17:47:39+08:00)
-            LocalDateTime eventDateTime = LocalDateTime.parse(timestamp, DateTimeFormatter.ISO_DATE_TIME);
-            return eventDateTime.toLocalDate();
-        } catch (Exception e) {
-            try {
-                // Fallback to custom format
-                LocalDateTime eventDateTime = LocalDateTime.parse(timestamp, EVENT_TIME_FORMATTER);
-                return eventDateTime.toLocalDate();
-            } catch (Exception e2) {
-                // If parsing fails, use today's date
-                return LocalDate.now();
-            }
-        }
-    }
 }
