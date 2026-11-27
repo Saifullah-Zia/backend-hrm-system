@@ -39,14 +39,17 @@ public class SecurityConfig {
         return config.getAuthenticationManager();
     }
 
+    /** Sites allowed to call this API; also the only sites a password-reset email may link to. */
+    public static final java.util.List<String> ALLOWED_ORIGINS = java.util.List.of(
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+            "https://jcatsolutions-hrm.vercel.app"
+    );
+
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(Arrays.asList(
-                "http://localhost:3000",
-                "http://127.0.0.1:3000",
-                "https://jcatsolutions-hrm.vercel.app"
-        ));
+        config.setAllowedOrigins(ALLOWED_ORIGINS);
         config.setAllowedMethods(Arrays.asList("GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"));
         config.setAllowedHeaders(Arrays.asList("*"));
         config.setAllowCredentials(true);

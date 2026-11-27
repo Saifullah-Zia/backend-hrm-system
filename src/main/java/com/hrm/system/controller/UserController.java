@@ -29,6 +29,9 @@ public class UserController {
     private UserService userService;
 
     @Autowired
+    private com.hrm.system.service.AuthService authService;
+
+    @Autowired
     private ProbationService probationService;
 
     // ─── Create user ──────────────────────────────────────────────────────
@@ -94,6 +97,57 @@ public class UserController {
         Map<String, String> response = new HashMap<>();
         response.put("message", "User deleted successfully");
         return ResponseEntity.ok(response);
+    }
+
+    // ─── Account actions (Super Admin) ─────────────────────────────────────
+    @GetMapping("/{id}/delete-check")
+    @PreAuthorize("hasRole('SUPERADMIN')")
+    public ResponseEntity<Map<String, Object>> deleteCheck(@PathVariable Long id) {
+        return ResponseEntity.ok(userService.deleteCheck(id));
+    }
+
+    @PostMapping("/{id}/deactivate")
+    @PreAuthorize("hasRole('SUPERADMIN')")
+    public ResponseEntity<UserDTO> deactivate(@PathVariable Long id) {
+        return ResponseEntity.ok(userService.deactivateUser(id));
+    }
+
+    @PostMapping("/{id}/activate")
+    @PreAuthorize("hasRole('SUPERADMIN')")
+    public ResponseEntity<UserDTO> activate(@PathVariable Long id) {
+        return ResponseEntity.ok(userService.activateUser(id));
+    }
+
+    /** Sets a password chosen by the Super Admin; the person must change it at next sign-in. */
+    @PostMapping("/{id}/set-password")
+    @PreAuthorize("hasRole('SUPERADMIN')")
+    public ResponseEntity<Map<String, String>> setPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
+        rateLimiter.consume("admin-set-password:" + accessGuard.currentUserId(), 20, java.time.Duration.ofHours(1));
+        userService.setPasswordByAdmin(id, body.get("newPassword"));
+        return ResponseEntity.ok(Map.of("message", "Password updated"));
+    }
+
+    /** Emails the person a reset code so they choose the new password themselves. */
+    @PostMapping("/{id}/send-password-reset")
+    @PreAuthorize("hasRole('SUPERADMIN')")
+    public ResponseEntity<Map<String, String>> sendPasswordReset(@PathVariable Long id,
+                                                                 jakarta.servlet.http.HttpServletRequest request) {
+        rateLimiter.consume("admin-reset-email:" + id, 5, java.time.Duration.ofHours(1));
+        User user = userService.getUserEntity(id);
+        String origin = request.getHeader("Origin");
+        String resetPage = origin != null && com.hrm.system.config.SecurityConfig.ALLOWED_ORIGINS.contains(origin)
+                ? origin + "/auth/reset-password?email=" + java.net.URLEncoder.encode(user.getEmail(), java.nio.charset.StandardCharsets.UTF_8)
+                : null;
+        try {
+            authService.sendPasswordResetByAdmin(user, resetPage);
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(UserController.class).warn("Reset email to user {} failed: {}", id, e.getMessage());
+            throw new org.springframework.web.server.ResponseStatusException(HttpStatus.BAD_GATEWAY,
+                    "The email could not be sent right now. Try again later, or set a temporary password instead.");
+        }
+        return ResponseEntity.ok(Map.of("sentTo", user.getEmail()));
     }
 
     // ─── Change password ──────────────────────────────────────────────────

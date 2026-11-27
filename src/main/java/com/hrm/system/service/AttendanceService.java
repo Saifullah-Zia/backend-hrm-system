@@ -802,9 +802,11 @@ public class AttendanceService {
             return;
         }
 
-        // Exclude ADMIN/SUPERADMIN — they are not tracked for daily attendance.
+        // Exclude ADMIN/SUPERADMIN — they are not tracked for daily attendance —
+        // and deactivated accounts (people who have left).
         List<User> allUsers = userRepository.findAll().stream()
                 .filter(u -> u.getRole() != Role.ADMIN && u.getRole() != Role.SUPERADMIN)
+                .filter(u -> !u.isDeactivated())
                 .collect(Collectors.toList());
 
         // FIX: check the holiday once per run, and route every employee to

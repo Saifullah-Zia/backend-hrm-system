@@ -26,4 +26,18 @@ public class UserDTO {
     // attendance access
     private boolean webCheckInAllowed;
     private boolean outsideAccessAllowed;
+
+    // account state
+    /** ACTIVE, DEACTIVATED, or UNVERIFIED (signed up but never confirmed the email). */
+    private String accountStatus;
+    private java.time.LocalDateTime deactivatedAt;
+    private boolean mustChangePassword;
+    private java.time.LocalDateTime lastSeenAt;
+    /** Minutes since the person was last active in the app (null if never); avoids time-zone guessing in the browser. */
+    private Long lastSeenMinutesAgo;
+    private java.time.LocalDateTime createdAt;
+
+    // from the employee profile, when there is one
+    private String departmentName;
+    private String positionTitle;
 }

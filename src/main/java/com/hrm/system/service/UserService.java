@@ -42,6 +42,29 @@ public class UserService implements UserDetailsService {
     @Autowired
     private AuditLogRepository auditLogRepository;
 
+    @Autowired
+    private com.hrm.system.repository.EmployeeProfileRepository employeeProfileRepository;
+
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager entityManager;
+
+    private static org.springframework.web.server.ResponseStatusException status(
+            org.springframework.http.HttpStatus code, String message) {
+        return new org.springframework.web.server.ResponseStatusException(code, message);
+    }
+
+    private User findUser(Long id) {
+        return userRepository.findById(id)
+                .orElseThrow(() -> status(org.springframework.http.HttpStatus.NOT_FOUND, "User not found"));
+    }
+
+    /** Active Super Admins other than the given user. */
+    private long otherActiveSuperadmins(Long exceptId) {
+        return userRepository.findByRole(com.hrm.system.model.Role.SUPERADMIN).stream()
+                .filter(u -> !u.getId().equals(exceptId) && u.isEnabled() && !u.isDeactivated())
+                .count();
+    }
+
     /** Refuses an email that another account already uses (ignoring case and spaces). */
     private String requireFreeEmail(String email, Long ownId) {
         String clean = email == null ? "" : email.trim().toLowerCase();
@@ -61,7 +84,21 @@ public class UserService implements UserDetailsService {
 
     public UserDTO createUser(User user) {
         user.setEmail(requireFreeEmail(user.getEmail(), null));
+        AuthService.requirePasswordLength(user.getPassword());
+        user.setName(user.getName() == null ? null : user.getName().trim());
+        if (user.getName() == null || user.getName().isEmpty()) {
+            throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "Name is required");
+        }
+        if (user.getRole() == null) {
+            user.setRole(com.hrm.system.model.Role.EMPLOYEE);
+        }
         user.setPassword(passwordEncoder.encode(user.getPassword()));
+        // HR created this account, so there is no email to verify. HR chose the password,
+        // so the person picks their own at first sign-in.
+        user.setEnabled(true);
+        user.setDeactivatedAt(null);
+        user.setDeactivatedBy(null);
+        user.setMustChangePassword(true);
         User savedUser = userRepository.save(user);
         leaveBalanceService.initializeBalancesForUser(savedUser, LocalDate.now().getYear());
         // Probation starts when HR saves the employee profile with a joining date.
@@ -69,9 +106,13 @@ public class UserService implements UserDetailsService {
     }
 
     public List<UserDTO> getAllUsers() {
+        java.util.Map<Long, com.hrm.system.model.EmployeeProfile> profiles = new java.util.HashMap<>();
+        for (com.hrm.system.model.EmployeeProfile p : employeeProfileRepository.findAllWithDepartmentAndPosition()) {
+            profiles.put(p.getUser().getId(), p);
+        }
         return userRepository.findAll()
                 .stream()
-                .map(this::convertToDTO)
+                .map(u -> convertToDTO(u, profiles.get(u.getId())))
                 .collect(Collectors.toList());
     }
 
@@ -92,7 +133,9 @@ public class UserService implements UserDetailsService {
         User existingUser = userRepository.findById(id)
                 .orElseThrow(() -> new RuntimeException("User not found with ID " + id));
 
-        existingUser.setName(userDetails.getName());
+        if (userDetails.getName() != null && !userDetails.getName().isBlank()) {
+            existingUser.setName(userDetails.getName().trim());
+        }
         if (userDetails.getEmail() != null) {
             existingUser.setEmail(requireFreeEmail(userDetails.getEmail(), id));
         }
@@ -102,7 +145,30 @@ public class UserService implements UserDetailsService {
             existingUser.setPasswordChangedAt(LocalDateTime.now());
         }
 
-        existingUser.setRole(userDetails.getRole());
+        com.hrm.system.model.Role newRole = userDetails.getRole();
+        if (newRole != null && newRole != existingUser.getRole()) {
+            Long me = currentUserId();
+            if (id.equals(me)) {
+                throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "You cannot change your own role.");
+            }
+            if (existingUser.getRole() == com.hrm.system.model.Role.SUPERADMIN && otherActiveSuperadmins(id) == 0) {
+                throw status(org.springframework.http.HttpStatus.CONFLICT, "This is the only active Super Admin. Make someone else Super Admin first.");
+            }
+            existingUser.setRole(newRole);
+        }
+
+        // Probation dates and status, when the form sends them (employees only).
+        if (existingUser.getRole() == com.hrm.system.model.Role.EMPLOYEE
+                && (userDetails.getProbationStatus() != null || userDetails.getProbationStartDate() != null
+                    || userDetails.getProbationEndDate() != null)) {
+            if (userDetails.getProbationStartDate() != null && userDetails.getProbationEndDate() != null
+                    && userDetails.getProbationEndDate().isBefore(userDetails.getProbationStartDate())) {
+                throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "Probation end date must be after the start date.");
+            }
+            existingUser.setProbationStartDate(userDetails.getProbationStartDate());
+            existingUser.setProbationEndDate(userDetails.getProbationEndDate());
+            existingUser.setProbationStatus(userDetails.getProbationStatus());
+        }
         return convertToDTO(userRepository.save(existingUser));
     }
 
@@ -120,9 +186,128 @@ public class UserService implements UserDetailsService {
         return convertToDTO(userRepository.save(existingUser));
     }
 
+    // ─── Deactivate / activate ──────────────────────────────────────────────
+
+    private static Long currentUserId() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        if (auth != null && auth.getPrincipal() instanceof com.hrm.system.security.CustomUserDetails d) {
+            return d.getId();
+        }
+        return null;
+    }
+
+    /** Stops the person signing in (existing sessions end at once) but keeps all their records. */
+    public UserDTO deactivateUser(Long id) {
+        User user = findUser(id);
+        Long me = currentUserId();
+        if (id.equals(me)) {
+            throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "You cannot deactivate your own account.");
+        }
+        if (user.isDeactivated()) {
+            return convertToDTO(user);
+        }
+        if (user.getRole() == com.hrm.system.model.Role.SUPERADMIN && otherActiveSuperadmins(id) == 0) {
+            throw status(org.springframework.http.HttpStatus.CONFLICT, "This is the only active Super Admin and cannot be deactivated.");
+        }
+        user.setEnabled(false);
+        user.setDeactivatedAt(LocalDateTime.now());
+        user.setDeactivatedBy(me);
+        user.setVerificationCode(null);
+        user.setVerificationExpiry(null);
+        user.setResetPasswordCode(null);
+        user.setResetPasswordExpiry(null);
+        user.setPresenceStatus("offline");
+        return convertToDTO(userRepository.save(user));
+    }
+
+    /** Lets a deactivated person sign in again, or switches on an account whose email was never verified. */
+    public UserDTO activateUser(Long id) {
+        User user = findUser(id);
+        boolean neverVerified = !user.isEnabled() && !user.isDeactivated();
+        user.setEnabled(true);
+        user.setDeactivatedAt(null);
+        user.setDeactivatedBy(null);
+        user.setVerificationCode(null);
+        user.setVerificationExpiry(null);
+        user.setVerificationAttempts(0);
+        User saved = userRepository.save(user);
+        if (neverVerified) {
+            leaveBalanceService.initializeBalancesForUser(saved, LocalDate.now().getYear());
+        }
+        return convertToDTO(saved);
+    }
+
+    // ─── Password set by a Super Admin ─────────────────────────────────────
+
+    /** Sets a new password, signs the person out everywhere, and makes them choose their own next time. */
+    public void setPasswordByAdmin(Long id, String newPassword) {
+        User user = findUser(id);
+        if (id.equals(currentUserId())) {
+            throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "Change your own password in Settings.");
+        }
+        if (user.isDeactivated()) {
+            throw status(org.springframework.http.HttpStatus.CONFLICT, "Reactivate this account before resetting its password.");
+        }
+        AuthService.requirePasswordLength(newPassword);
+        user.setPassword(passwordEncoder.encode(newPassword));
+        user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(true);
+        user.setResetPasswordCode(null);
+        user.setResetPasswordExpiry(null);
+        user.setResetPasswordAttempts(0);
+        userRepository.save(user);
+    }
+
+    public User getUserEntity(Long id) {
+        return findUser(id);
+    }
+
+    // ─── Delete (only accounts without any history) ─────────────────────────
+
+    private long countFor(String entity, String field, Long userId) {
+        return entityManager.createQuery(
+                        "SELECT COUNT(x) FROM " + entity + " x WHERE x." + field + ".id = :id", Long.class)
+                .setParameter("id", userId)
+                .getSingleResult();
+    }
+
+    /**
+     * What would be lost by deleting this account. Deleting a user also deletes their attendance,
+     * leave and payroll rows, so any of these blocks the delete.
+     */
+    @Transactional(readOnly = true)
+    public java.util.Map<String, Object> deleteCheck(Long id) {
+        findUser(id);
+        java.util.List<String> history = new java.util.ArrayList<>();
+        long n;
+        if ((n = countFor("Attendance", "user", id)) > 0) history.add(n + " attendance " + (n == 1 ? "record" : "records"));
+        if ((n = countFor("Leave", "user", id)) > 0) history.add(n + " leave " + (n == 1 ? "request" : "requests"));
+        if ((n = countFor("Payroll", "user", id)) > 0) history.add(n + (n == 1 ? " payslip" : " payslips"));
+        if ((n = countFor("AttendanceSummary", "employee", id)) > 0) history.add(n + " monthly attendance " + (n == 1 ? "summary" : "summaries"));
+        if ((n = countFor("AttendanceCorrectionRequest", "user", id)) > 0) history.add(n + " attendance " + (n == 1 ? "correction" : "corrections"));
+        if ((n = countFor("PayrollPeriod", "lockedBy", id)) > 0) history.add(n + " locked payroll " + (n == 1 ? "period" : "periods"));
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("canDelete", history.isEmpty() && !id.equals(currentUserId()));
+        result.put("history", history);
+        return result;
+    }
+
     public void deleteUser(Long id) {
-        User user = userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User not found with ID " + id));
+        User user = findUser(id);
+        if (id.equals(currentUserId())) {
+            throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "You cannot delete your own account.");
+        }
+        if (user.getRole() == com.hrm.system.model.Role.SUPERADMIN && otherActiveSuperadmins(id) == 0) {
+            throw status(org.springframework.http.HttpStatus.CONFLICT, "This is the only active Super Admin and cannot be deleted.");
+        }
+        @SuppressWarnings("unchecked")
+        java.util.List<String> history = (java.util.List<String>) deleteCheck(id).get("history");
+        if (!history.isEmpty()) {
+            throw status(org.springframework.http.HttpStatus.CONFLICT,
+                    user.getName() + " has " + String.join(", ", history)
+                            + ". Deleting would erase them. Deactivate the account instead.");
+        }
         
         // Nullify foreign keys referencing this user in other tables before deleting
         resignationRepository.nullifyApprovedBy(id);
@@ -145,6 +330,7 @@ public class UserService implements UserDetailsService {
 
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(false);
         userRepository.save(user);
     }
 
@@ -163,17 +349,33 @@ public class UserService implements UserDetailsService {
     }
 
     private UserDTO convertToDTO(User user) {
-        return new UserDTO(
-                user.getId(),
-                user.getName(),
-                user.getEmail(),
-                user.getRole(),
-                user.getProbationStartDate(),
-                user.getProbationEndDate(),
-                user.getProbationStatus(),
-                user.isWebCheckInAllowed(),
-                user.isOutsideAccessAllowed()
-        );
+        return convertToDTO(user, null);
+    }
+
+    private UserDTO convertToDTO(User user, com.hrm.system.model.EmployeeProfile profile) {
+        UserDTO dto = new UserDTO();
+        dto.setId(user.getId());
+        dto.setName(user.getName());
+        dto.setEmail(user.getEmail());
+        dto.setRole(user.getRole());
+        dto.setProbationStartDate(user.getProbationStartDate());
+        dto.setProbationEndDate(user.getProbationEndDate());
+        dto.setProbationStatus(user.getProbationStatus());
+        dto.setWebCheckInAllowed(user.isWebCheckInAllowed());
+        dto.setOutsideAccessAllowed(user.isOutsideAccessAllowed());
+        dto.setAccountStatus(user.isDeactivated() ? "DEACTIVATED" : user.isEnabled() ? "ACTIVE" : "UNVERIFIED");
+        dto.setDeactivatedAt(user.getDeactivatedAt());
+        dto.setMustChangePassword(user.isMustChangePassword());
+        dto.setLastSeenAt(user.getLastSeenAt());
+        if (user.getLastSeenAt() != null) {
+            dto.setLastSeenMinutesAgo(Math.max(0, java.time.Duration.between(user.getLastSeenAt(), LocalDateTime.now()).toMinutes()));
+        }
+        dto.setCreatedAt(user.getCreatedAt());
+        if (profile != null) {
+            dto.setDepartmentName(profile.getDepartment() != null ? profile.getDepartment().getName() : null);
+            dto.setPositionTitle(profile.getPosition() != null ? profile.getPosition().getTitle() : null);
+        }
+        return dto;
     }
 
     /** Admin-only: enable or disable web-based check-in for a specific employee. */

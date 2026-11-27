@@ -73,6 +73,10 @@ public class AuthService {
             throw new BadCredentialsException(INVALID_LOGIN);
         }
 
+        if (user.isDeactivated()) {
+            throw new RuntimeException("This account has been deactivated. Please contact HR.");
+        }
+
         if (!user.isEnabled()) {
             throw new RuntimeException("Email not verified. Please check your inbox for the OTP.");
         }
@@ -100,7 +104,7 @@ public class AuthService {
 
         Optional<User> existing = userRepository.findByEmailIgnoreCase(email);
         if (existing.isPresent()) {
-            if (existing.get().isEnabled()) {
+            if (existing.get().isEnabled() || existing.get().isDeactivated()) {
                 throw new RuntimeException("Email already registered.");
             }
             // Registered but never verified: send a new code instead of rejecting.
@@ -131,6 +135,10 @@ public class AuthService {
 
         if (user.isEnabled()) {
             return "Account already verified.";
+        }
+        if (user.isDeactivated()) {
+            // A deactivated account must not switch itself back on through email verification.
+            throw new RuntimeException(INVALID_CODE);
         }
 
         if (!isCodeUsable(user.getVerificationCode(), user.getVerificationExpiry())) {
@@ -163,14 +171,14 @@ public class AuthService {
     // ── RESEND OTP ─────────────────────────────────────────────────────────
     public String resendVerificationOtp(String email) {
         userRepository.findByEmailIgnoreCase(clean(email))
-                .filter(user -> !user.isEnabled())
+                .filter(user -> !user.isEnabled() && !user.isDeactivated())
                 .ifPresent(this::sendVerificationCode);
         return RESEND_RESPONSE;
     }
 
     // ── FORGOT PASSWORD ────────────────────────────────────────────────────
     public String forgotPassword(String email) {
-        userRepository.findByEmailIgnoreCase(clean(email)).ifPresent(user -> {
+        userRepository.findByEmailIgnoreCase(clean(email)).filter(user -> !user.isDeactivated()).ifPresent(user -> {
             String code = generateOtp();
             user.setResetPasswordCode(code);
             user.setResetPasswordExpiry(LocalDateTime.now().plusMinutes(CODE_VALID_MINUTES));
@@ -188,7 +196,7 @@ public class AuthService {
         User user = userRepository.findByEmailIgnoreCase(clean(email))
                 .orElseThrow(() -> new RuntimeException(INVALID_CODE));
 
-        if (!isCodeUsable(user.getResetPasswordCode(), user.getResetPasswordExpiry())) {
+        if (user.isDeactivated() || !isCodeUsable(user.getResetPasswordCode(), user.getResetPasswordExpiry())) {
             throw new RuntimeException(INVALID_CODE);
         }
 
@@ -205,12 +213,52 @@ public class AuthService {
 
         user.setPassword(passwordEncoder.encode(newPassword));
         user.setPasswordChangedAt(LocalDateTime.now());
+        user.setMustChangePassword(false);
         user.setResetPasswordCode(null);
         user.setResetPasswordExpiry(null);
         user.setResetPasswordAttempts(0);
         userRepository.save(user);
 
         return "Password reset successful. You can now log in.";
+    }
+
+    // ── RESET STARTED BY A SUPER ADMIN ─────────────────────────────────────
+    /** How long a code sent by HR stays valid: the person may not read the email straight away. */
+    private static final int ADMIN_RESET_VALID_HOURS = 24;
+
+    /**
+     * Emails the person a reset code (valid 24 hours) for the normal "Reset password" page.
+     * Unlike forgot-password, a mail failure is reported, so HR knows the email did not go out.
+     */
+    public void sendPasswordResetByAdmin(User user, String resetPageUrl) {
+        if (user.isDeactivated()) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Reactivate this account before resetting its password.");
+        }
+        String code = generateOtp();
+        user.setResetPasswordCode(code);
+        user.setResetPasswordExpiry(LocalDateTime.now().plusHours(ADMIN_RESET_VALID_HOURS));
+        user.setResetPasswordAttempts(0);
+        userRepository.save(user);
+
+        String esc = org.springframework.web.util.HtmlUtils.htmlEscape(user.getName() == null ? "" : user.getName(), "UTF-8");
+        String link = resetPageUrl == null ? ""
+                : "<p><a href=\"" + org.springframework.web.util.HtmlUtils.htmlEscape(resetPageUrl, "UTF-8")
+                  + "\" style=\"display:inline-block;background:#FC0175;color:#fff;padding:10px 18px;border-radius:10px;text-decoration:none\">Choose a new password</a></p>";
+        String html = "<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#222\">"
+                + "<p>Hi " + esc + ",</p>"
+                + "<p>HR has started a password reset for your JCAT HRM account.</p>"
+                + "<p>Your reset code is: <b style=\"font-size:18px;letter-spacing:2px\">" + code + "</b></p>"
+                + link
+                + "<p>" + (resetPageUrl == null ? "On the HRM sign-in page, choose <b>Forgot password?</b> and enter" : "Enter")
+                + " your email and this code, then choose a new password. The code works for 24 hours.</p>"
+                + "<p style=\"color:#777\">If you did not ask HR for this, you can ignore this email and keep using your current password.</p>"
+                + "</div>";
+        emailService.sendHtmlMessage(user.getEmail(), "Reset your JCAT HRM password", html);
+    }
+
+    public static void requirePasswordLength(String password) {
+        requireStrongPassword(password);
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────

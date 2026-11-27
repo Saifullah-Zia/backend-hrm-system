@@ -153,4 +153,24 @@ public class User {
     @LastModifiedBy
     private Long updatedBy;
 
+    // ─── Account state set by a Super Admin ───────────────────────────────
+    /** Set when the account is deactivated (enabled is false too). Null for active or never-verified accounts. */
+    @Column(name = "deactivated_at")
+    private LocalDateTime deactivatedAt;
+
+    @Column(name = "deactivated_by")
+    private Long deactivatedBy;
+
+    /** True after a Super Admin chose the password: the person must pick their own at next sign-in. */
+    @Column(name = "must_change_password")
+    private Boolean mustChangePassword;
+
+    public boolean isDeactivated() {
+        return deactivatedAt != null;
+    }
+
+    public boolean isMustChangePassword() {
+        return Boolean.TRUE.equals(mustChangePassword);
+    }
+
 }

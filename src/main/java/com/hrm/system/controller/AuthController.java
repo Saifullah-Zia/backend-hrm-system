@@ -105,6 +105,7 @@ public class AuthController {
         response.put("email",                user.getEmail());
         response.put("webCheckInAllowed",    user.isWebCheckInAllowed());
         response.put("outsideAccessAllowed", user.isOutsideAccessAllowed());
+        response.put("mustChangePassword",   user.isMustChangePassword());
 
         return ResponseEntity.ok(response);
     }

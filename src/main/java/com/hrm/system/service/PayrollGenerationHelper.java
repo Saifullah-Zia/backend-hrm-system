@@ -177,6 +177,9 @@ public class PayrollGenerationHelper {
      * or no basic salary set), or null when they are eligible.
      */
     public String payrollIneligibilityReason(User employee) {
+        if (employee.isDeactivated()) {
+            return "account deactivated";
+        }
         if (!employee.isEnabled()) {
             return "email not verified";
         }

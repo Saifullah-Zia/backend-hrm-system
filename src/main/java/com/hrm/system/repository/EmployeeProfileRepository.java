@@ -27,6 +27,10 @@ public interface EmployeeProfileRepository extends JpaRepository<EmployeeProfile
     @Query("SELECT DISTINCT e FROM EmployeeProfile e JOIN FETCH e.user")
     List<EmployeeProfile> findAllWithUsers();
 
+    /** Every profile with its department and position, for the User Management list. */
+    @Query("SELECT e FROM EmployeeProfile e JOIN FETCH e.user LEFT JOIN FETCH e.department LEFT JOIN FETCH e.position")
+    List<EmployeeProfile> findAllWithDepartmentAndPosition();
+
     @Query("SELECT e FROM EmployeeProfile e JOIN FETCH e.user WHERE e.id = :id")
     Optional<EmployeeProfile> findByIdWithUser(@Param("id") Long id);
 
