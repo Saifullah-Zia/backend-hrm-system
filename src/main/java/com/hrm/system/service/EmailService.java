@@ -703,6 +703,26 @@ public class EmailService {
         }
     }
 
+    /** An HTML email. The caller is responsible for escaping anything user-provided in {@code html}. */
+    public void sendHtmlMessage(String toEmail, String subject, String html) {
+        String apiKey = System.getenv("RESEND_API_KEY");
+        if (apiKey != null && !apiKey.trim().isEmpty()) {
+            sendViaResend(toEmail, subject, html, true);
+            return;
+        }
+        try {
+            MimeMessage message = mailSender.createMimeMessage();
+            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
+            helper.setFrom(fromEmail);
+            helper.setTo(toEmail);
+            helper.setSubject(subject);
+            helper.setText(html, true);
+            mailSender.send(message);
+        } catch (Exception e) {
+            throw new RuntimeException("Email sending failed: " + e.getMessage(), e);
+        }
+    }
+
     // Helper method to send email via Resend API
     private void sendViaResend(String toEmail, String subject, String content, boolean isHtml) {
         try {

@@ -773,7 +773,7 @@ public class AttendanceService {
                         List.of("ON_LEAVE", "UNPAID_LEAVE"));
 
         for (Attendance a : openPunches) {
-            a.setCheckOut(cutoffPKT);
+            a.autoCheckOut(cutoffPKT);
             attendanceRepository.save(a);
             System.out.println("Auto checkout: user " + a.getUser().getId()
                     + " closed at " + cutoffPKT + " (checked in " + a.getCheckIn() + ")");
