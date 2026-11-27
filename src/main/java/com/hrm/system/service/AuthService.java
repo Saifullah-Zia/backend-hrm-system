@@ -114,7 +114,13 @@ public class AuthService {
         user.setPassword(passwordEncoder.encode(request.getPassword()));
         user.setRole(Role.EMPLOYEE);
         user.setEnabled(false);
-        sendVerificationCode(user);
+        try {
+            sendVerificationCode(user);
+        } catch (org.springframework.dao.DataIntegrityViolationException duplicate) {
+            // Two sign-ups for the same email at the same moment (double click): the database keeps
+            // only the first account, and that one already got a verification code.
+            return "Account already registered but not verified. Please check your email for the verification code.";
+        }
         return "Registration successful. Please check your email for the verification code.";
     }
 

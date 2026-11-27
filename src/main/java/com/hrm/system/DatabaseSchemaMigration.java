@@ -28,7 +28,51 @@ public class DatabaseSchemaMigration implements ApplicationRunner {
         backfillAuditLogPerformerNames();
         detachRemovedChatTablesFromUsers();
         createIndexes();
+        normalizeUserEmails();
+        reportDuplicateAccounts();
         createUniqueIndexes();
+    }
+
+    /**
+     * Older versions saved emails as typed ("Ali@Gmail.com "). Store them trimmed and lowercase, so
+     * the same address can never exist twice in different capitalisation. A row that would collide
+     * with another account is left alone and reported instead.
+     */
+    private void normalizeUserEmails() {
+        try {
+            int changed = jdbcTemplate.update("""
+                    UPDATE users u SET email = lower(trim(u.email))
+                    WHERE u.email <> lower(trim(u.email))
+                      AND NOT EXISTS (SELECT 1 FROM users o
+                                      WHERE o.id <> u.id AND lower(trim(o.email)) = lower(trim(u.email)))
+                    """);
+            if (changed > 0) log.info("Normalised {} user email(s) to lowercase", changed);
+        } catch (Exception ex) {
+            log.warn("Could not normalise user emails: {}", ex.getMessage());
+        }
+    }
+
+    /**
+     * Duplicates can't be merged automatically (each account may own attendance, payroll, leaves),
+     * so they are listed by id for HR to resolve. Emails are not logged.
+     */
+    private void reportDuplicateAccounts() {
+        try {
+            jdbcTemplate.query("""
+                    SELECT string_agg(id::text, ', ' ORDER BY id) AS ids FROM users
+                    GROUP BY lower(trim(email)) HAVING count(*) > 1
+                    """, rs -> {
+                log.warn("Duplicate accounts share one email: user ids [{}]. Keep one and delete the others.", rs.getString("ids"));
+            });
+            jdbcTemplate.query("""
+                    SELECT user_id, string_agg(id::text, ', ' ORDER BY id) AS ids FROM employee_profiles
+                    GROUP BY user_id HAVING count(*) > 1
+                    """, rs -> {
+                log.warn("User {} has several employee profiles: profile ids [{}]", rs.getLong("user_id"), rs.getString("ids"));
+            });
+        } catch (Exception ex) {
+            log.warn("Duplicate account check failed: {}", ex.getMessage());
+        }
     }
 
     /**
@@ -89,7 +133,11 @@ public class DatabaseSchemaMigration implements ApplicationRunner {
         String[] statements = {
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_attendance_user_date ON attendance (user_id, date)",
                 "CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_user_period ON payroll (user_id, payroll_period_id)",
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_period ON payroll_periods (lower(month), year, coalesce(department, ''))"
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_payroll_period ON payroll_periods (lower(month), year, coalesce(department, ''))",
+                // One account per email, whatever its capitalisation or stray spaces.
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_email_ci ON users (lower(trim(email)))",
+                // One employee profile per account.
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_employee_profiles_user ON employee_profiles (user_id)"
         };
         for (String statement : statements) {
             try {

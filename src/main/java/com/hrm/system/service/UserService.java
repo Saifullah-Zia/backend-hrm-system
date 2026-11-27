@@ -42,10 +42,25 @@ public class UserService implements UserDetailsService {
     @Autowired
     private AuditLogRepository auditLogRepository;
 
-    public UserDTO createUser(User user) {
-        if (user.getEmail() != null) {
-            user.setEmail(user.getEmail().trim().toLowerCase());
+    /** Refuses an email that another account already uses (ignoring case and spaces). */
+    private String requireFreeEmail(String email, Long ownId) {
+        String clean = email == null ? "" : email.trim().toLowerCase();
+        if (clean.isEmpty() || !clean.contains("@")) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.BAD_REQUEST, "A valid email is required");
         }
+        boolean taken = ownId == null
+                ? userRepository.existsByEmailIgnoreCase(clean)
+                : userRepository.existsByEmailIgnoreCaseAndIdNot(clean, ownId);
+        if (taken) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Another account already uses this email");
+        }
+        return clean;
+    }
+
+    public UserDTO createUser(User user) {
+        user.setEmail(requireFreeEmail(user.getEmail(), null));
         user.setPassword(passwordEncoder.encode(user.getPassword()));
         User savedUser = userRepository.save(user);
         leaveBalanceService.initializeBalancesForUser(savedUser, LocalDate.now().getYear());
@@ -79,7 +94,7 @@ public class UserService implements UserDetailsService {
 
         existingUser.setName(userDetails.getName());
         if (userDetails.getEmail() != null) {
-            existingUser.setEmail(userDetails.getEmail().trim().toLowerCase());
+            existingUser.setEmail(requireFreeEmail(userDetails.getEmail(), id));
         }
 
         if (userDetails.getPassword() != null && !userDetails.getPassword().isEmpty()) {
@@ -99,7 +114,7 @@ public class UserService implements UserDetailsService {
             existingUser.setName(name.trim());
         }
         if (email != null && !email.isBlank()) {
-            existingUser.setEmail(email.trim().toLowerCase());
+            existingUser.setEmail(requireFreeEmail(email, id));
         }
 
         return convertToDTO(userRepository.save(existingUser));

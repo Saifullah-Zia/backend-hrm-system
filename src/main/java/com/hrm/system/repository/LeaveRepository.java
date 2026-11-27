@@ -44,4 +44,12 @@ public interface LeaveRepository extends JpaRepository<Leave, Long> {
             @Param("startDate") LocalDate startDate,
             @Param("endDate") LocalDate endDate,
             @Param("userIds") List<Long> userIds);
+
+    /** Leaves overlapping a date range, with the employee, profile and department loaded in one query. */
+    @Query("SELECT l FROM Leave l JOIN FETCH l.user u LEFT JOIN FETCH u.employeeProfile p LEFT JOIN FETCH p.department " +
+            "WHERE l.status IN :statuses AND l.startDate <= :to AND l.endDate >= :from")
+    List<Leave> findCalendar(
+            @Param("statuses") List<LeaveStatus> statuses,
+            @Param("from") LocalDate from,
+            @Param("to") LocalDate to);
 }

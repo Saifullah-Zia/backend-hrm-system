@@ -14,6 +14,7 @@ public interface EmployeeProfileRepository extends JpaRepository<EmployeeProfile
     List<EmployeeProfile> findByPosition(Position position);
     Optional<EmployeeProfile> findByUserId(Long userId);
     Optional<EmployeeProfile> findByBiometricPersonId(Integer biometricPersonId);
+    long countByBiometricPersonIdIsNotNull();
 
 
     @Query("SELECT DISTINCT e FROM EmployeeProfile e JOIN FETCH e.user")

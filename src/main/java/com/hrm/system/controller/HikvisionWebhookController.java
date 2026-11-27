@@ -22,6 +22,7 @@ public class HikvisionWebhookController {
     private final EmployeeProfileRepository employeeProfileRepository;
     private final AttendanceRepository attendanceRepository;
     private final AttendanceService attendanceService;
+    private final com.hrm.system.service.DeviceMonitorService deviceMonitor;
     private final ObjectMapper objectMapper;
 
     @org.springframework.beans.factory.annotation.Value("${hikvision.webhook.secret:}")
@@ -33,7 +34,9 @@ public class HikvisionWebhookController {
 
     public HikvisionWebhookController(EmployeeProfileRepository employeeProfileRepository,
                                       AttendanceRepository attendanceRepository,
-                                      AttendanceService attendanceService) {
+                                      AttendanceService attendanceService,
+                                      com.hrm.system.service.DeviceMonitorService deviceMonitor) {
+        this.deviceMonitor = deviceMonitor;
         this.employeeProfileRepository = employeeProfileRepository;
         this.attendanceRepository = attendanceRepository;
         this.attendanceService = attendanceService;
@@ -47,6 +50,13 @@ public class HikvisionWebhookController {
         if (!isTrustedDevice(request, formData.get("key"))) {
             System.out.println("Rejected Hikvision webhook call from " + com.hrm.system.util.IpUtil.getClientIp(request));
             return ResponseEntity.status(403).body("Forbidden");
+        }
+        // The device reached us: keeps the "device offline" alert accurate. Never blocks the event.
+        try {
+            String raw = formData.get("event_log");
+            deviceMonitor.recordContact(raw != null && raw.contains("employeeNoString"));
+        } catch (Exception e) {
+            System.out.println("Device status update failed: " + e.getMessage());
         }
         try {
             // Hikvision sends event data as JSON string in event_log field

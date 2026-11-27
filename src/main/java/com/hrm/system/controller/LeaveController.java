@@ -44,6 +44,19 @@ public class LeaveController {
         return ResponseEntity.ok(leaveService.getAllLeaves());
     }
 
+    // ── Leave calendar: who is on leave between two dates ────────────────────
+    @Autowired
+    private com.hrm.system.service.LeaveCalendarService leaveCalendarService;
+
+    @GetMapping("/calendar")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
+    public ResponseEntity<java.util.Map<String, Object>> calendar(
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate from,
+            @RequestParam @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate to,
+            @RequestParam(defaultValue = "true") boolean includePending) {
+        return ResponseEntity.ok(leaveCalendarService.calendar(from, to, includePending));
+    }
+
     // ── Get by ID ────────────────────────────────────────────────────────────
     @GetMapping("/{id}")
     @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN') or hasRole('EMPLOYEE')")
