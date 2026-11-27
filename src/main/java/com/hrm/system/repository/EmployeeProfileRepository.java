@@ -12,6 +12,13 @@ import java.util.List;
 import java.util.Optional;
 public interface EmployeeProfileRepository extends JpaRepository<EmployeeProfile, Long> {
     List<EmployeeProfile> findByPosition(Position position);
+
+    /** [positionId, count] for every position that has at least one employee. */
+    @Query("SELECT e.position.id, COUNT(e) FROM EmployeeProfile e WHERE e.position IS NOT NULL GROUP BY e.position.id")
+    List<Object[]> countByPosition();
+
+    @Query("SELECT e FROM EmployeeProfile e JOIN FETCH e.user LEFT JOIN FETCH e.department WHERE e.position.id = :positionId ORDER BY LOWER(e.firstName), LOWER(e.lastName)")
+    List<EmployeeProfile> findByPositionIdWithUser(@Param("positionId") Long positionId);
     Optional<EmployeeProfile> findByUserId(Long userId);
     Optional<EmployeeProfile> findByBiometricPersonId(Integer biometricPersonId);
     long countByBiometricPersonIdIsNotNull();

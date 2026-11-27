@@ -8,6 +8,7 @@ import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import java.util.List;
+import java.util.Map;
 
 @RestController
 @RequestMapping("/api/positions")
@@ -31,6 +32,13 @@ public class PositionController {
     @GetMapping("/{id}")
     public ResponseEntity<PositionDto> getById(@PathVariable Long id) {
         return ResponseEntity.ok(positionService.getPositionById(id));
+    }
+
+    /** Who holds this position (Admins and Super Admins only). */
+    @GetMapping("/{id}/employees")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    public ResponseEntity<List<Map<String, Object>>> employees(@PathVariable Long id) {
+        return ResponseEntity.ok(positionService.employees(id));
     }
 
     @PostMapping

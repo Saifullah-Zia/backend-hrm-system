@@ -41,4 +41,14 @@ public class AuditorAwareImpl implements AuditorAware<Long> {
         log.warn("Principal is not an instance of CustomUserDetails; createdBy will be left null");
         return Optional.empty();
     }
+
+    /** The signed-in user id as text, for older tables whose audit columns are text; null when nobody is signed in. */
+    public static String currentUserIdText() {
+        Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
+        if (authentication != null && authentication.getPrincipal() instanceof CustomUserDetails userDetails
+                && userDetails.getId() != null) {
+            return String.valueOf(userDetails.getId());
+        }
+        return null;
+    }
 }

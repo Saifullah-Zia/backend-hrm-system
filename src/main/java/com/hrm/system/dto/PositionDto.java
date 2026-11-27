@@ -1,12 +1,8 @@
 package com.hrm.system.dto;
 
-import jakarta.persistence.Column;
-import lombok.*;
 import jakarta.validation.constraints.NotBlank;
-import org.springframework.data.annotation.CreatedBy;
-import org.springframework.data.annotation.CreatedDate;
-import org.springframework.data.annotation.LastModifiedBy;
-import org.springframework.data.annotation.LastModifiedDate;
+import jakarta.validation.constraints.Size;
+import lombok.*;
 
 import java.time.LocalDateTime;
 
@@ -15,20 +11,23 @@ import java.time.LocalDateTime;
 public class PositionDto {
     private Long id;
 
-    @NotBlank
+    @NotBlank(message = "Position title is required")
+    @Size(max = 100, message = "Position title must be 100 characters or fewer")
     private String title;
+
+    @Size(max = 255, message = "Description must be 255 characters or fewer")
     private String description;
+
     private Long departmentId;
-    @CreatedDate
-    @Column(updatable = false)
+
+    /** Read-only: filled in by the server. */
+    private String departmentName;
+
+    /** Read-only: how many employee profiles hold this position. */
+    private long employeeCount;
+
     private LocalDateTime createdAt;
-
-    @LastModifiedDate
     private LocalDateTime updatedAt;
-
-    @CreatedBy
     private String createdBy;
-
-    @LastModifiedBy
     private String updatedBy;
 }

@@ -40,9 +40,21 @@ public class Position {
     @LastModifiedDate
     private LocalDateTime updatedAt;
 
-    @CreatedBy
     private String createdBy;
 
-    @LastModifiedBy
     private String updatedBy;
+
+    // These columns are text, but the app-wide auditor is a numeric user id, so they are
+    // filled here instead of by @CreatedBy/@LastModifiedBy (which failed with a type error).
+    @PrePersist
+    void stampCreatedBy() {
+        String who = com.hrm.system.config.AuditorAwareImpl.currentUserIdText();
+        this.createdBy = who;
+        this.updatedBy = who;
+    }
+
+    @PreUpdate
+    void stampUpdatedBy() {
+        this.updatedBy = com.hrm.system.config.AuditorAwareImpl.currentUserIdText();
+    }
 }
