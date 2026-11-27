@@ -88,6 +88,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.POST, "/api/attendance/checkin").hasAnyRole("EMPLOYEE", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/documents/files/**").authenticated()
                         .requestMatchers(HttpMethod.GET, "/api/notices/user/**").hasAnyRole("EMPLOYEE", "ADMIN", "SUPERADMIN")
+                        // Acknowledge/reply: the service only allows the person the notice was sent to.
+                        .requestMatchers(HttpMethod.POST, "/api/notices/*/acknowledge", "/api/notices/*/reply").authenticated()
                         .requestMatchers("/api/notices/**").hasAnyRole("ADMIN", "SUPERADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/attendance/user/*/paged").hasAnyRole("EMPLOYEE", "ADMIN", "SUPERADMIN")
                         .requestMatchers("/api/attendance/**").hasAnyRole("ADMIN", "SUPERADMIN")

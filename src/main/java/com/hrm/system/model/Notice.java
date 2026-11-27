@@ -38,6 +38,18 @@ public class Notice {
 
     private String attachmentUrl;
 
+    /** Optional: the last day the employee may reply (show cause notices). */
+    private LocalDate replyDeadline;
+
+    /** When the employee confirmed they had read the notice. */
+    private LocalDateTime acknowledgedAt;
+
+    /** The employee's written reply. Once sent it cannot be changed. */
+    @Column(columnDefinition = "TEXT")
+    private String reply;
+
+    private LocalDateTime repliedAt;
+
     @CreatedDate
     @Column(updatable = false)
     private LocalDateTime createdAt;

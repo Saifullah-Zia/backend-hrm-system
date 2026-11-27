@@ -40,4 +40,16 @@ public class NoticeController {
         accessGuard.requireSelfOrPrivileged(userId);
         return ResponseEntity.ok(noticeService.getNoticesByUserId(userId));
     }
+
+    // The employee confirms they have read a notice sent to them
+    @PostMapping("/{id}/acknowledge")
+    public ResponseEntity<NoticeDto> acknowledge(@PathVariable Long id) {
+        return ResponseEntity.ok(noticeService.acknowledge(id, accessGuard.currentUserId()));
+    }
+
+    // The employee's written reply to a notice sent to them (final, one per notice)
+    @PostMapping("/{id}/reply")
+    public ResponseEntity<NoticeDto> reply(@PathVariable Long id, @Valid @RequestBody NoticeDto.ReplyRequest body) {
+        return ResponseEntity.ok(noticeService.reply(id, accessGuard.currentUserId(), body.getReply()));
+    }
 }
