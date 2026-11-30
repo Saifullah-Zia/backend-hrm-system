@@ -72,7 +72,7 @@ public class AttendanceService {
 
         LocalDate targetDate = dto.getDate();
         if (targetDate == null && dto.getCheckIn() != null) {
-            targetDate = dto.getCheckIn().atZone(AppTimeZone.PKT).toLocalDate();
+            targetDate = officeHoursService.shiftDateFor(dto.getCheckIn());
         }
         if (targetDate == null) {
             targetDate = LocalDate.now(AppTimeZone.PKT);
@@ -86,22 +86,19 @@ public class AttendanceService {
         attendance.setUser(user);
         attendance.setDate(targetDate);
 
-        // Convert checkIn (assumed PKT from frontend) → store as PKT
+        // Times are Pakistan time. The form sends the shift date with each time, so an
+        // after-midnight time (e.g. 02:00) is moved onto the next calendar day.
         if (dto.getCheckIn() != null) {
-            ZonedDateTime checkInPKT = dto.getCheckIn()
-                    .atZone(AppTimeZone.PKT);
-            attendance.setCheckIn(checkInPKT.toLocalDateTime());
-            attendance.setDate(checkInPKT.toLocalDate());
-            attendance.setStatus(officeHoursService.calculateStatus(checkInPKT.toLocalTime()));
+            LocalDateTime checkIn = officeHoursService.placeInShift(targetDate, dto.getCheckIn());
+            attendance.setCheckIn(checkIn);
+            attendance.setStatus(officeHoursService.calculateStatus(targetDate, checkIn));
         } else {
             attendance.setStatus(dto.getStatus() != null ? dto.getStatus() : (oldStatus != null ? oldStatus : "ABSENT"));
         }
 
-        // Convert checkOut (assumed PKT from frontend) → store as PKT
         if (dto.getCheckOut() != null) {
-            ZonedDateTime checkOutPKT = dto.getCheckOut()
-                    .atZone(AppTimeZone.PKT);
-            attendance.setCheckOut(checkOutPKT.toLocalDateTime());
+            attendance.setCheckOut(checkOutAfter(attendance.getCheckIn(),
+                    officeHoursService.placeInShift(targetDate, dto.getCheckOut())));
         }
 
         Attendance saved = attendanceRepository.save(attendance);
@@ -137,20 +134,20 @@ public class AttendanceService {
         }
 
         // Current time in PKT — employee cannot manipulate this
-        ZonedDateTime nowPKT  = ZonedDateTime.now(AppTimeZone.PKT);
-        LocalDate     todayPKT = nowPKT.toLocalDate();
+        LocalDateTime now = ZonedDateTime.now(AppTimeZone.PKT).toLocalDateTime().withNano(0);
+        LocalDate shiftDate = officeHoursService.shiftDateFor(now);
 
-        // Prevent double check-in on same day (only if a real check-in was already recorded)
-        Optional<Attendance> existingOpt = attendanceRepository.findByUserIdAndDate(userId, todayPKT);
+        // One check-in per shift (only if a real check-in was already recorded)
+        Optional<Attendance> existingOpt = attendanceRepository.findByUserIdAndDate(userId, shiftDate);
         if (existingOpt.isPresent() && existingOpt.get().getCheckIn() != null) {
-            throw new IllegalStateException("Already checked in today");
+            throw new IllegalStateException("Already checked in for this shift");
         }
 
         Attendance attendance = existingOpt.orElseGet(Attendance::new);
         attendance.setUser(user);
-        attendance.setDate(todayPKT);
-        attendance.setCheckIn(nowPKT.toLocalDateTime());  // stored as PKT
-        attendance.setStatus(officeHoursService.calculateStatus(nowPKT.toLocalTime()));
+        attendance.setDate(shiftDate);
+        attendance.setCheckIn(now);  // stored as PKT
+        attendance.setStatus(officeHoursService.calculateStatus(shiftDate, now));
 
         return mapToDto(attendanceRepository.save(attendance));
     }
@@ -186,62 +183,54 @@ public class AttendanceService {
         return mapToDto(attendanceRepository.save(attendance));
     }
 
-    // ── Biometric device: check-in (no web-access guard) ─────────────────────
-    // Called exclusively by the Hikvision webhook. Biometric employees have
-    // webCheckInAllowed = false, so the regular checkIn() would throw. This
-    // method records the device scan time without consulting that flag.
+    // ── Biometric device: one scan ───────────────────────────────────────────
+    // Called by the Hikvision webhook (no web-access guard: biometric employees have
+    // webCheckInAllowed = false). The scan is filed under the shift it belongs to:
+    // the first scan of a shift is the check-in, any later scan is the check-out
+    // (the latest one wins, and a real scan replaces an automatic check-out).
+
+    /** Scans this close to the check-in are the same finger placed twice. */
+    private static final int REPEAT_SCAN_MINUTES = 2;
 
     @Transactional
-    public AttendanceDto biometricCheckIn(Long userId, ZonedDateTime scanTime) {
+    public String recordBiometricScan(Long userId, ZonedDateTime scanTime) {
         User user = userRepository.findById(userId)
                 .orElseThrow(() -> new EntityNotFoundException("User not found: " + userId));
+        LocalDateTime at = scanTime.withZoneSameInstant(AppTimeZone.PKT).toLocalDateTime().withNano(0);
+        LocalDate shiftDate = officeHoursService.shiftDateFor(at);
 
-        ZonedDateTime nowPKT   = scanTime.withZoneSameInstant(AppTimeZone.PKT);
-        LocalDate     todayPKT = nowPKT.toLocalDate();
-
-        Optional<Attendance> existingOpt = attendanceRepository.findByUserIdAndDate(userId, todayPKT);
-        if (existingOpt.isPresent() && existingOpt.get().getCheckIn() != null) {
-            throw new IllegalStateException("Already checked in today");
+        Optional<Attendance> existingOpt = attendanceRepository.findByUserIdAndDate(userId, shiftDate);
+        if (existingOpt.isEmpty() || existingOpt.get().getCheckIn() == null) {
+            Attendance attendance = existingOpt.orElseGet(Attendance::new);
+            attendance.setUser(user);
+            attendance.setDate(shiftDate);
+            attendance.setCheckIn(at);
+            attendance.setStatus(officeHoursService.calculateStatus(shiftDate, at));
+            attendanceRepository.save(attendance);
+            System.out.println("Biometric check-in: user " + userId + " at " + at + " for shift " + shiftDate + " (" + attendance.getStatus() + ")");
+            return "Check-in recorded (" + attendance.getStatus() + ")";
         }
 
-        Attendance attendance = existingOpt.orElseGet(Attendance::new);
-        attendance.setUser(user);
-        attendance.setDate(todayPKT);
-        attendance.setCheckIn(nowPKT.toLocalDateTime());
-        attendance.setStatus(officeHoursService.calculateStatus(nowPKT.toLocalTime()));
-
-        System.out.println("Biometric check-in for user ID: " + userId + " at " + nowPKT.toLocalDateTime());
-        return mapToDto(attendanceRepository.save(attendance));
+        Attendance attendance = existingOpt.get();
+        if (!at.isAfter(attendance.getCheckIn().plusMinutes(REPEAT_SCAN_MINUTES))) {
+            return "Ignored: repeat of the check-in scan";
+        }
+        boolean automatic = Boolean.TRUE.equals(attendance.getAutoCheckedOut());
+        if (attendance.getCheckOut() != null && !automatic && !at.isAfter(attendance.getCheckOut())) {
+            return "Ignored: earlier than the recorded check-out";
+        }
+        attendance.setCheckOut(at);
+        attendanceRepository.save(attendance);
+        System.out.println("Biometric check-out: user " + userId + " at " + at + " for shift " + shiftDate);
+        return "Check-out recorded";
     }
 
-    // ── Biometric device: check-out (no web-access guard) ────────────────────
-    // Called exclusively by the Hikvision webhook. Biometric employees have
-    // webCheckInAllowed = false, so the regular checkOut() would throw. This
-    // method records the device scan time without consulting that flag.
-
-    @Transactional
-    public AttendanceDto biometricCheckOut(Long userId, ZonedDateTime scanTime) {
-        ZonedDateTime nowPKT = scanTime.withZoneSameInstant(AppTimeZone.PKT);
-        System.out.println("Biometric check-out for user ID: " + userId + ", PKT: " + nowPKT);
-
-        // Same fix as checkOut(): only ever close a record that has a real
-        // check-in, never a leave placeholder.
-        Attendance attendance = attendanceRepository
-                .findFirstByUserIdAndCheckInIsNotNullAndCheckOutIsNullOrderByCheckInDesc(userId)
-                .orElseThrow(() -> new EntityNotFoundException(
-                        "No pending check-in found for user: " + userId));
-
-        if (attendance.getCheckOut() != null) {
-            throw new IllegalStateException("Already checked out");
+    /** A check-out typed with only a time of day can land before the check-in; then it is the next day. */
+    private static LocalDateTime checkOutAfter(LocalDateTime checkIn, LocalDateTime checkOut) {
+        if (checkIn != null && checkOut != null && !checkOut.isAfter(checkIn)) {
+            return checkOut.plusDays(1);
         }
-        // A replayed scan from before the check-in cannot be the check-out.
-        if (!nowPKT.toLocalDateTime().isAfter(attendance.getCheckIn())) {
-            throw new IllegalStateException("Scan is not after the check-in");
-        }
-
-        attendance.setCheckOut(nowPKT.toLocalDateTime());
-        System.out.println("Biometric check-out saved for user ID: " + userId + " at " + nowPKT.toLocalDateTime());
-        return mapToDto(attendanceRepository.save(attendance));
+        return checkOut;
     }
 
 
@@ -267,14 +256,11 @@ public class AttendanceService {
         if (dto.getStatus() != null) attendance.setStatus(dto.getStatus());
 
         if (dto.getCheckIn() != null) {
-            ZonedDateTime checkInPKT = dto.getCheckIn()
-                    .atZone(AppTimeZone.PKT);
-            attendance.setCheckIn(checkInPKT.toLocalDateTime());
+            attendance.setCheckIn(officeHoursService.placeInShift(attendance.getDate(), dto.getCheckIn()));
         }
         if (dto.getCheckOut() != null) {
-            ZonedDateTime checkOutPKT = dto.getCheckOut()
-                    .atZone(AppTimeZone.PKT);
-            attendance.setCheckOut(checkOutPKT.toLocalDateTime());
+            attendance.setCheckOut(checkOutAfter(attendance.getCheckIn(),
+                    officeHoursService.placeInShift(attendance.getDate(), dto.getCheckOut())));
         }
 
         Attendance saved = attendanceRepository.save(attendance);
@@ -762,24 +748,36 @@ public class AttendanceService {
     // whether anyone has the site open, unlike a browser-triggered checkout.
     // Leave/placeholder rows (checkIn == null) are excluded by the query, so
     // ON_LEAVE / UNPAID_LEAVE days are never touched.
-    @Scheduled(cron = "0 15 2 * * *", zone = "Asia/Karachi") // runs 2:15 AM PKT daily
+    // Runs every 5 minutes and closes a shift's open punches AUTO_CHECKOUT_MINUTES after
+    // that shift's end in Office hours (so changing Office hours moves it too). The
+    // check-out time recorded is shift end + 15 min, not the moment the job ran.
+    // A real scan after that still replaces the automatic time.
+    static final int AUTO_CHECKOUT_MINUTES = 15;
+
+    @Scheduled(cron = "0 */5 * * * *", zone = "Asia/Karachi")
     @Transactional
     public void autoCheckoutOpenPunches() {
-        ZonedDateTime nowPKT = ZonedDateTime.now(AppTimeZone.PKT);
-        LocalDateTime cutoffPKT = nowPKT.toLocalDateTime();
+        LocalDateTime now = ZonedDateTime.now(AppTimeZone.PKT).toLocalDateTime();
 
         List<Attendance> openPunches = attendanceRepository
                 .findByCheckInIsNotNullAndCheckOutIsNullAndStatusNotIn(
                         List.of("ON_LEAVE", "UNPAID_LEAVE"));
 
+        int closed = 0;
         for (Attendance a : openPunches) {
-            a.autoCheckOut(cutoffPKT);
+            LocalDateTime cutoff = officeHoursService.shiftFor(a.getDate()).end().plusMinutes(AUTO_CHECKOUT_MINUTES);
+            // Someone who checked in after the shift ended still gets a short stay, not a negative one.
+            if (!cutoff.isAfter(a.getCheckIn())) cutoff = a.getCheckIn().plusMinutes(AUTO_CHECKOUT_MINUTES);
+            if (now.isBefore(cutoff)) continue;
+            a.autoCheckOut(cutoff);
             attendanceRepository.save(a);
+            closed++;
             System.out.println("Auto checkout: user " + a.getUser().getId()
-                    + " closed at " + cutoffPKT + " (checked in " + a.getCheckIn() + ")");
+                    + " closed at " + cutoff + " (checked in " + a.getCheckIn() + ", shift " + a.getDate() + ")");
         }
-
-        System.out.println("Auto checkout job: closed " + openPunches.size() + " open punch(es) at " + cutoffPKT);
+        if (closed > 0) {
+            System.out.println("Auto checkout job: closed " + closed + " open punch(es)");
+        }
     }
 
     // ── Scheduled Job: Mark Absences ─────────────────────────────────────────────
@@ -787,12 +785,32 @@ public class AttendanceService {
     // Explicit zone = "Asia/Karachi" so this fires at 2:30 AM PKT regardless of the
     // server/container's default timezone (Railway containers default to UTC, which
     // was previously causing this to fire at 2:30 AM UTC == 7:30 AM PKT).
-    @Scheduled(cron = "0 30 2 * * *", zone = "Asia/Karachi") // runs 2:30 AM PKT daily — 30 min after shift end (2 AM)
+    // Runs every 10 minutes and marks the most recent shift that ended at least
+    // ABSENCE_AFTER_MINUTES ago (by Office hours). Marking only fills in people with
+    // no record, so running again for the same shift changes nothing.
+    static final int ABSENCE_AFTER_MINUTES = 30;
+
+    @Scheduled(cron = "0 */10 * * * *", zone = "Asia/Karachi")
+    @Transactional
+    public void markAbsencesForFinishedShift() {
+        markAbsences(lastFinishedShiftDate());
+    }
+
+    /** Manual trigger (HR button): same as the scheduled run. */
     @Transactional
     public void markAllAbsentForYesterday() {
-        // Shift starts 5 PM and ends ~2 AM next day, so the "attendance date"
-        // for a shift that started yesterday evening is still yesterday's date.
-        LocalDate shiftDate = LocalDate.now(AppTimeZone.PKT).minusDays(1);
+        markAbsences(lastFinishedShiftDate());
+    }
+
+    /** The latest shift whose end + ABSENCE_AFTER_MINUTES has passed. */
+    LocalDate lastFinishedShiftDate() {
+        LocalDateTime now = ZonedDateTime.now(AppTimeZone.PKT).toLocalDateTime();
+        LocalDate current = officeHoursService.shiftDateFor(now);
+        boolean currentDone = !now.isBefore(officeHoursService.shiftFor(current).end().plusMinutes(ABSENCE_AFTER_MINUTES));
+        return currentDone ? current : current.minusDays(1);
+    }
+
+    private void markAbsences(LocalDate shiftDate) {
 
         // Skip weekends entirely — no shift is expected on Saturday/Sunday,
         // so nobody should be marked ABSENT (or HOLIDAY) for those dates.

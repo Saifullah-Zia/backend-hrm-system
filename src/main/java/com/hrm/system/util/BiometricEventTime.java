@@ -9,33 +9,43 @@ import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 
 /**
- * Works out when a fingerprint scan actually happened. The device sends its own timestamp with
- * every event, and that is the time attendance must use: the moment the server receives the event
- * can be minutes or hours later if the device retries or was offline.
+ * Works out when a fingerprint scan happened, using HRM's own Pakistan time.
+ *
+ * The device sends its own timestamp, but its clock can be wrong (in November 2026 it was about
+ * 15 hours behind, so 6:00 PM check-ins were saved as 3:00 AM). The server's clock is always
+ * right, so HRM's time is used. The device timestamp is only used when it agrees with HRM's
+ * time to within a few minutes, which keeps the exact second of the scan.
  */
 public final class BiometricEventTime {
 
-    /** Device clocks drift a little, so a timestamp slightly in the future is still accepted. */
-    static final Duration MAX_AHEAD = Duration.ofMinutes(5);
-    /** A device that was offline replays its backlog. Anything older than this is not trusted. */
-    static final Duration MAX_AGE = Duration.ofHours(48);
+    /** How far the device clock may differ from HRM's clock and still be trusted. */
+    public static final Duration MAX_DIFFERENCE = Duration.ofMinutes(10);
 
     private static final DateTimeFormatter PLAIN_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     private BiometricEventTime() {}
 
-    /**
-     * Returns the scan time in Pakistan time, or {@code receivedAt} when the device sent no usable
-     * timestamp or one that cannot be right.
-     */
+    /** Returns the scan time in Pakistan time: HRM's time, or the device's when the two agree. */
     public static ZonedDateTime resolve(String deviceTimestamp, ZonedDateTime receivedAt) {
         ZonedDateTime scan = parse(deviceTimestamp);
-        if (scan == null
-                || scan.isAfter(receivedAt.plus(MAX_AHEAD))
-                || scan.isBefore(receivedAt.minus(MAX_AGE))) {
+        if (scan == null || differenceMinutes(deviceTimestamp, receivedAt) > MAX_DIFFERENCE.toMinutes()) {
             return receivedAt.withZoneSameInstant(AppTimeZone.PKT);
         }
         return scan;
+    }
+
+    /**
+     * How many minutes the device clock is ahead (positive) or behind (negative) HRM's clock,
+     * or null when the device sent no readable time.
+     */
+    public static Long offsetMinutes(String deviceTimestamp, ZonedDateTime receivedAt) {
+        ZonedDateTime scan = parse(deviceTimestamp);
+        return scan == null ? null : Duration.between(receivedAt, scan).toMinutes();
+    }
+
+    private static long differenceMinutes(String deviceTimestamp, ZonedDateTime receivedAt) {
+        Long offset = offsetMinutes(deviceTimestamp, receivedAt);
+        return offset == null ? Long.MAX_VALUE : Math.abs(offset);
     }
 
     private static ZonedDateTime parse(String timestamp) {

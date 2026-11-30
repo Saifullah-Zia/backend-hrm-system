@@ -129,51 +129,13 @@ public class HikvisionWebhookController {
             // The scan time from the device, not the moment the event reached us.
             java.time.ZonedDateTime receivedAt = java.time.ZonedDateTime.now(com.hrm.system.config.AppTimeZone.PKT);
             java.time.ZonedDateTime scanTime = com.hrm.system.util.BiometricEventTime.resolve(dateTime, receivedAt);
-            LocalDate eventDate = scanTime.toLocalDate();
+            deviceMonitor.recordClockOffset(com.hrm.system.util.BiometricEventTime.offsetMinutes(dateTime, receivedAt));
             System.out.println("Processing attendance for employee ID: " + employeeId + ", user ID: " + userId + ", scan time: " + scanTime + ", received: " + receivedAt + ", device timestamp: " + dateTime);
 
-            // Check if already checked in today
-            boolean alreadyCheckedIn = attendanceRepository
-                    .findByUserIdAndDate(userId, eventDate)
-                    .isPresent();
-            System.out.println("Already checked in today: " + alreadyCheckedIn);
-
-            if (alreadyCheckedIn) {
-                // Check out — use the biometric-safe path, which does NOT enforce
-                // webCheckInAllowed. Biometric employees have that flag set to
-                // false, so calling the web checkOut() here would throw and the
-                // checkout would silently never be persisted.
-                try {
-                    attendanceService.biometricCheckOut(userId, scanTime);
-                    return ResponseEntity.ok("Check-out recorded for employee ID: " + employeeId);
-                } catch (IllegalStateException e) {
-                    // Already checked out earlier today (e.g. 3rd+ scan of the day) - not an error,
-                    // just acknowledge and do nothing.
-                    System.out.println("Ignoring duplicate scan: " + e.getMessage());
-                    return ResponseEntity.ok("Ignored: employee already checked out today");
-                }
-            } else {
-                // Check in — use the biometric-safe path for the same reason as above.
-                try {
-                    attendanceService.biometricCheckIn(userId, scanTime);
-                    return ResponseEntity.ok("Check-in recorded for employee ID: " + employeeId);
-                } catch (IllegalStateException e) {
-                    // If check-in fails due to pending check-out from previous day, check out first then check in
-                    if (e.getMessage().contains("Please check out from your previous shift first")) {
-                        System.out.println("Pending check-out from previous day, checking out first then checking in");
-                        try {
-                            attendanceService.biometricCheckOut(userId, scanTime);
-                            attendanceService.biometricCheckIn(userId, scanTime);
-                            return ResponseEntity.ok("Check-out then check-in recorded for employee ID: " + employeeId);
-                        } catch (IllegalStateException e2) {
-                            System.out.println("Ignoring duplicate scan after auto check-out: " + e2.getMessage());
-                            return ResponseEntity.ok("Ignored: employee already checked in today");
-                        }
-                    }
-                    System.out.println("Ignoring duplicate scan: " + e.getMessage());
-                    return ResponseEntity.ok("Ignored: employee already checked in today");
-                }
-            }
+            // The scan is filed under the shift it belongs to (an after-midnight scan belongs
+            // to the shift that started the evening before). First scan = check-in, later = check-out.
+            String outcome = attendanceService.recordBiometricScan(userId, scanTime);
+            return ResponseEntity.ok(outcome + " for employee ID: " + employeeId);
 
         } catch (Exception e) {
             // Still return 200 for unexpected errors related to event content, to avoid

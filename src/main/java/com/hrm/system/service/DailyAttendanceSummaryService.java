@@ -41,6 +41,7 @@ public class DailyAttendanceSummaryService {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("h:mm a");
     private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("EEEE, d MMMM yyyy");
     private static final DateTimeFormatter SHORT_DAY = DateTimeFormatter.ofPattern("EEE d MMM");
+    private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("EEE d MMM, h:mm a");
 
     private final AttendanceRepository attendanceRepository;
     private final UserRepository userRepository;
@@ -133,6 +134,9 @@ public class DailyAttendanceSummaryService {
         List<Map<String, Object>> absent = new ArrayList<>();
         List<Map<String, Object>> forgot = new ArrayList<>();
         List<Map<String, Object>> onLeave = new ArrayList<>();
+        // Check-in times that do not belong to this shift (e.g. a morning scan saved as a check-in
+        // before the shift clock fix). HR should look at these and correct them.
+        List<Map<String, Object>> oddCheckIn = new ArrayList<>();
         int present = 0;
         Map<Long, Boolean> seen = new HashMap<>();
 
@@ -162,6 +166,12 @@ public class DailyAttendanceSummaryService {
                 }
                 default -> { /* HOLIDAY etc. */ }
             }
+            if (a.getCheckIn() != null && !officeHoursService.shiftDateFor(a.getCheckIn()).equals(date)) {
+                Map<String, Object> row = person(u);
+                row.put("checkIn", a.getCheckIn().format(DAY_TIME));
+                row.put("status", status);
+                oddCheckIn.add(row);
+            }
             if (Boolean.TRUE.equals(a.getAutoCheckedOut())) {
                 Map<String, Object> row = person(u);
                 row.put("checkIn", time(a.getCheckIn()));
@@ -180,6 +190,7 @@ public class DailyAttendanceSummaryService {
         forgot.sort(byName);
         onLeave.sort(byName);
         noRecord.sort(byName);
+        oddCheckIn.sort(byName);
 
         s.put("employees", tracked.size());
         s.put("present", present);
@@ -188,6 +199,7 @@ public class DailyAttendanceSummaryService {
         s.put("forgotCheckOut", forgot);
         s.put("onLeave", onLeave);
         s.put("noRecord", noRecord);
+        s.put("oddCheckIn", oddCheckIn);
         return s;
     }
 
@@ -216,7 +228,7 @@ public class DailyAttendanceSummaryService {
 
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> list(Map<String, Object> s, String key) {
-        return (List<Map<String, Object>>) s.get(key);
+        return (List<Map<String, Object>>) s.getOrDefault(key, List.of());
     }
 
     String subject(Map<String, Object> s) {
@@ -272,6 +284,8 @@ public class DailyAttendanceSummaryService {
                     r -> (r.get("checkIn") != null ? "checked in " + r.get("checkIn") : "check-in time missing") + " · closed automatically");
             section(b, "On leave", "#0369a1", list(s, "onLeave"), r -> Boolean.TRUE.equals(r.get("unpaid")) ? "unpaid" : "");
             section(b, "No attendance record", "#4b5563", list(s, "noRecord"), r -> "check this person's attendance");
+            section(b, "Check-in time looks wrong", "#be123c", list(s, "oddCheckIn"),
+                    r -> "check-in saved as " + r.get("checkIn") + ", outside this shift");
 
             if (list(s, "absent").isEmpty() && list(s, "late").isEmpty() && list(s, "forgotCheckOut").isEmpty()) {
                 b.append("<p style=\"color:#047857;font-weight:bold\">Everyone was on time and checked out. ✓</p>");

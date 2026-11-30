@@ -72,6 +72,20 @@ public class DeviceMonitorService {
 
     // ── Called by the webhook ────────────────────────────────────────────────
 
+    /** Minutes the device clock is ahead (+) or behind (-) HRM, from the latest scan. Kept in memory. */
+    private volatile Long clockOffsetMinutes;
+
+    public void recordClockOffset(Long minutes) {
+        if (minutes == null) return;
+        Long previous = clockOffsetMinutes;
+        clockOffsetMinutes = minutes;
+        if (Math.abs(minutes) > com.hrm.system.util.BiometricEventTime.MAX_DIFFERENCE.toMinutes()
+                && (previous == null || Math.abs(previous - minutes) > 5)) {
+            log.warn("Fingerprint device clock is {} minutes {} HRM. HRM uses its own time for scans; set the device clock.",
+                    Math.abs(minutes), minutes < 0 ? "behind" : "ahead of");
+        }
+    }
+
     /** Every accepted call from the device. Closes an open alert. */
     @Transactional
     public void recordContact(boolean carriesScan) {
@@ -163,6 +177,7 @@ public class DeviceMonitorService {
         body.put("workingDay", window != null);
         body.put("shiftStart", window != null ? window.shiftStart.toString() : null);
         body.put("serverTime", iso(now));
+        body.put("clockOffsetMinutes", clockOffsetMinutes);
         return body;
     }
 

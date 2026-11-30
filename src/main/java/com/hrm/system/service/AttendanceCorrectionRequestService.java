@@ -128,14 +128,17 @@ public class AttendanceCorrectionRequestService {
         }
 
         if (request.getRequestedCheckIn() != null) {
-            attendance.setCheckIn(request.getRequestedCheckIn());
-            attendance.setStatus(officeHoursService.calculateStatus(request.getRequestedCheckIn().toLocalTime()));
+            java.time.LocalDateTime checkIn = officeHoursService.placeInShift(attendance.getDate(), request.getRequestedCheckIn());
+            attendance.setCheckIn(checkIn);
+            attendance.setStatus(officeHoursService.calculateStatus(attendance.getDate(), checkIn));
         } else {
             attendance.setStatus("PRESENT");
         }
 
         if (request.getRequestedCheckOut() != null) {
-            attendance.setCheckOut(request.getRequestedCheckOut());
+            java.time.LocalDateTime checkOut = officeHoursService.placeInShift(attendance.getDate(), request.getRequestedCheckOut());
+            if (attendance.getCheckIn() != null && !checkOut.isAfter(attendance.getCheckIn())) checkOut = checkOut.plusDays(1);
+            attendance.setCheckOut(checkOut);
         }
 
         attendanceRepository.save(attendance);
