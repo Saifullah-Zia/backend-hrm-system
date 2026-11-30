@@ -163,6 +163,29 @@ public class AttendanceController {
         return ResponseEntity.ok("Absent marking completed for yesterday's shift date");
     }
 
+    /**
+     * Move the times of many records on one shift date at once.
+     * Body: { date, minutes, ids, dryRun }. dryRun=true only previews.
+     */
+    @PostMapping("/bulk-adjust")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
+    public ResponseEntity<?> bulkAdjust(@RequestBody java.util.Map<String, Object> body) {
+        try {
+            java.time.LocalDate date = java.time.LocalDate.parse(String.valueOf(body.get("date")));
+            int minutes = ((Number) body.getOrDefault("minutes", 0)).intValue();
+            boolean dryRun = Boolean.TRUE.equals(body.get("dryRun"));
+            java.util.List<Long> ids = new java.util.ArrayList<>();
+            if (body.get("ids") instanceof java.util.List<?> list) {
+                for (Object o : list) if (o instanceof Number n) ids.add(n.longValue());
+            }
+            return ResponseEntity.ok(attendanceService.bulkAdjustTimes(date, ids, minutes, dryRun));
+        } catch (java.time.format.DateTimeParseException | ClassCastException e) {
+            return ResponseEntity.badRequest().body("Send a date (yyyy-mm-dd) and a number of minutes.");
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(e.getMessage());
+        }
+    }
+
     @PostMapping("/mark-manual")
     @PreAuthorize("hasAnyRole('ADMIN', 'SUPERADMIN')")
     public ResponseEntity<?> markManualAttendance(@RequestBody ManualAttendanceRequestDto request) {

@@ -225,6 +225,89 @@ public class AttendanceService {
         return "Check-out recorded";
     }
 
+    // ── HR: move many records' times at once (e.g. a device clock that was wrong) ─
+
+    /**
+     * Moves the check-in (and a scanned check-out) of records on one shift date by the same
+     * number of minutes, and works out PRESENT or LATE again. With dryRun nothing is saved and
+     * every record of the date is returned, so HR can see the result before applying it.
+     * A record is only changed if its new check-in belongs to that shift.
+     */
+    @Transactional
+    public Map<String, Object> bulkAdjustTimes(LocalDate date, List<Long> ids, int minutes, boolean dryRun) {
+        if (date == null) throw new IllegalArgumentException("Choose a date.");
+        if (Math.abs(minutes) > 24 * 60) throw new IllegalArgumentException("Move times by at most 24 hours.");
+        java.util.Set<Long> chosen = ids == null ? java.util.Set.of() : new java.util.HashSet<>(ids);
+
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        int applied = 0, skipped = 0;
+        List<Attendance> records = attendanceRepository.findByDateBetween(date, date).stream()
+                .filter(a -> a.getCheckIn() != null)
+                .sorted(java.util.Comparator.comparing(a -> displayName(a.getUser()).toLowerCase()))
+                .collect(Collectors.toList());
+
+        for (Attendance a : records) {
+            LocalDateTime newIn = a.getCheckIn().plusMinutes(minutes);
+            boolean automaticOut = Boolean.TRUE.equals(a.getAutoCheckedOut());
+            // An automatic check-out was set by HRM's own clock, so it is already right.
+            LocalDateTime newOut = a.getCheckOut() == null ? null : automaticOut ? a.getCheckOut() : a.getCheckOut().plusMinutes(minutes);
+            String status = a.getStatus() == null ? "" : a.getStatus().toUpperCase();
+            boolean timed = status.equals("PRESENT") || status.equals("LATE");
+            String newStatus = timed ? officeHoursService.calculateStatus(date, newIn) : a.getStatus();
+
+            String problem = null;
+            if (!officeHoursService.shiftDateFor(newIn).equals(date)) {
+                problem = "New check-in would not belong to this shift";
+            } else if (newOut != null && !newOut.isAfter(newIn)) {
+                problem = "Check-out would be before check-in";
+            }
+
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("id", a.getId());
+            row.put("userId", a.getUser().getId());
+            row.put("name", displayName(a.getUser()));
+            row.put("checkIn", a.getCheckIn());
+            row.put("checkOut", a.getCheckOut());
+            row.put("autoCheckOut", automaticOut);
+            row.put("status", a.getStatus());
+            row.put("newCheckIn", newIn);
+            row.put("newCheckOut", newOut);
+            row.put("newStatus", newStatus);
+            row.put("looksWrong", !officeHoursService.shiftDateFor(a.getCheckIn()).equals(date));
+            row.put("problem", problem);
+            rows.add(row);
+
+            if (dryRun || !chosen.contains(a.getId())) continue;
+            if (problem != null) { skipped++; continue; }
+            a.setCheckIn(newIn);
+            if (newOut != null && !automaticOut) a.setCheckOut(newOut);
+            if (timed) a.setStatus(newStatus);
+            attendanceRepository.save(a);
+            applied++;
+        }
+
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("date", date);
+        result.put("minutes", minutes);
+        result.put("rows", rows);
+        result.put("applied", applied);
+        result.put("skipped", skipped);
+        if (!dryRun) {
+            System.out.println("Bulk time fix for shift " + date + ": moved " + applied + " record(s) by " + minutes + " min, skipped " + skipped);
+        }
+        return result;
+    }
+
+    private static String displayName(User u) {
+        if (u == null) return "";
+        EmployeeProfile p = u.getEmployeeProfile();
+        if (p != null) {
+            String full = ((p.getFirstName() == null ? "" : p.getFirstName()) + " " + (p.getLastName() == null ? "" : p.getLastName())).trim();
+            if (!full.isEmpty()) return full;
+        }
+        return u.getName() == null ? "" : u.getName();
+    }
+
     /** A check-out typed with only a time of day can land before the check-in; then it is the next day. */
     private static LocalDateTime checkOutAfter(LocalDateTime checkIn, LocalDateTime checkOut) {
         if (checkIn != null && checkOut != null && !checkOut.isAfter(checkIn)) {
