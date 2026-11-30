@@ -289,6 +289,8 @@ public class AttendanceService {
         Map<String, Object> result = new java.util.LinkedHashMap<>();
         result.put("date", date);
         result.put("minutes", minutes);
+        result.put("shiftStart", officeHoursService.shiftFor(date).start());
+        result.put("suggestedMinutes", suggestedMove(date, records));
         result.put("rows", rows);
         result.put("applied", applied);
         result.put("skipped", skipped);
@@ -296,6 +298,25 @@ public class AttendanceService {
             System.out.println("Bulk time fix for shift " + date + ": moved " + applied + " record(s) by " + minutes + " min, skipped " + skipped);
         }
         return result;
+    }
+
+    /**
+     * How far the wrong check-ins probably need to move: from their middle time to the shift
+     * start, rounded to whole hours (a wrong device clock is off by whole hours). Null when no
+     * record looks wrong.
+     */
+    private Integer suggestedMove(LocalDate date, List<Attendance> records) {
+        List<LocalDateTime> wrong = records.stream()
+                .map(Attendance::getCheckIn)
+                .filter(t -> !officeHoursService.shiftDateFor(t).equals(date))
+                .sorted()
+                .collect(Collectors.toList());
+        if (wrong.isEmpty()) return null;
+        LocalDateTime middle = wrong.get(wrong.size() / 2);
+        long minutes = java.time.Duration.between(middle, officeHoursService.shiftFor(date).start()).toMinutes();
+        long hours = Math.round(minutes / 60.0);
+        if (hours == 0 || Math.abs(hours) > 24) return null;
+        return (int) (hours * 60);
     }
 
     private static String displayName(User u) {
