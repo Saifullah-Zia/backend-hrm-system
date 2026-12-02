@@ -168,4 +168,30 @@ class PayrollCalculationServiceTest {
 
         assertEquals(0.0, p.getNetSalary());
     }
+
+    @Test
+    @DisplayName("Tax is on the fixed basic salary: absent days do not lower it")
+    void testTaxSameWithAbsences() {
+        Payroll full = payroll(150000, 22, 0);
+        full.setDailySalary(calculationService.calculateDailySalaryForMonth(BigDecimal.valueOf(150000), "November", 2026).doubleValue());
+        Payroll absent = payroll(150000, 22, 5);
+        absent.setDailySalary(full.getDailySalary());
+
+        BigDecimal taxFull = calculationService.recalculateTotals(full);
+        BigDecimal taxAbsent = calculationService.recalculateTotals(absent);
+
+        assertEquals(taxFull, taxAbsent);
+        assertEquals(calculationService.calculateIncomeTax(BigDecimal.valueOf(150000)), taxAbsent);
+        assertEquals(5000.0, full.getDailySalary()); // 150,000 / 30 days of November
+        assertEquals(full.getNetSalary() - 25000.0, absent.getNetSalary(), 0.001); // only 5 x 5,000 more taken off
+    }
+
+    @Test
+    @DisplayName("Tax basis text names the fixed monthly and yearly basic salary, with no dashes")
+    void testDescribeTaxBasis() {
+        String text = calculationService.describeTaxBasis(BigDecimal.valueOf(150000));
+        assertTrue(text.contains("PKR 150,000 a month"), text);
+        assertTrue(text.contains("PKR 1,800,000 a year"), text);
+        assertFalse(text.matches(".*[–—].*"), text);
+    }
 }

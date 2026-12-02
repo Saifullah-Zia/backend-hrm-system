@@ -212,6 +212,14 @@ public class PayrollCalculationService {
         return annualTax.divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
     }
 
+    /** In words: the fixed monthly basic salary the tax is worked out on, and its yearly amount. */
+    public String describeTaxBasis(BigDecimal monthlyBasicSalary) {
+        BigDecimal monthly = monthlyBasicSalary == null ? BigDecimal.ZERO : monthlyBasicSalary.max(BigDecimal.ZERO);
+        BigDecimal yearly = monthly.multiply(BigDecimal.valueOf(12));
+        return String.format("Worked out on the fixed basic salary of PKR %,.0f a month (PKR %,.0f a year). Absent days do not change it.",
+                monthly.doubleValue(), yearly.doubleValue());
+    }
+
     public String getAppliedTaxDescription(BigDecimal monthlyTaxableSalary) {
         if (monthlyTaxableSalary == null || monthlyTaxableSalary.compareTo(BigDecimal.ZERO) <= 0) {
             return "Monthly withholding tax";

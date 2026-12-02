@@ -85,7 +85,11 @@ public class PayslipService {
             }
         }
         if (taxDed == null && payrollCalculationService != null) {
-            taxDed = payrollCalculationService.calculateIncomeTax(grossSalaryBd).doubleValue();
+            // FBR tax is worked out on the fixed basic salary, never on gross pay
+            BigDecimal basicBd = payroll.getBasicSalary() != null ? BigDecimal.valueOf(payroll.getBasicSalary()) : BigDecimal.ZERO;
+            taxDed = payroll.getFbrTaxOverride() != null
+                    ? payroll.getFbrTaxOverride()
+                    : payrollCalculationService.calculateIncomeTax(basicBd).doubleValue();
         }
 
         Map<String, Object> payslipData = new HashMap<>();

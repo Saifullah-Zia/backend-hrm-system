@@ -40,6 +40,8 @@ public class PayRollDto {
     private Double autoFbrTax;          // what the tax rules would charge, shown next to an override
     private Double fbrTaxOverride;      // null = auto-calculated
     private Boolean useAutoFbrTax;      // update only: true clears the override
+    private String taxBasis;            // how the automatic tax was worked out, in words
+    private Boolean outdated;           // a DRAFT whose saved tax or daily rate no longer follows the rules
     private Double manualDeduction;
     private String deductionNote;
     private Double grossSalary;

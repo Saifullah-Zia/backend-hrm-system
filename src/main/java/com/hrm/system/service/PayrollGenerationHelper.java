@@ -113,15 +113,7 @@ public class PayrollGenerationHelper {
                     return fallback;
                 });
 
-        BigDecimal basicSalaryBd = BigDecimal.ZERO;
-        if (employee.getBasicSalary() != null && employee.getBasicSalary() > 0) {
-            basicSalaryBd = BigDecimal.valueOf(employee.getBasicSalary());
-        } else if (employeeProfileRepository != null) {
-            Optional<EmployeeProfile> profileOpt = employeeProfileRepository.findByUserId(employeeId);
-            if (profileOpt.isPresent() && profileOpt.get().getBasicSalary() != null && profileOpt.get().getBasicSalary() > 0) {
-                basicSalaryBd = BigDecimal.valueOf(profileOpt.get().getBasicSalary());
-            }
-        }
+        BigDecimal basicSalaryBd = resolveBasicSalary(employee);
 
         int workingDays = attendanceSummary.getWorkingDays() != null ? attendanceSummary.getWorkingDays() : 26;
 
@@ -194,6 +186,21 @@ public class PayrollGenerationHelper {
             return "no basic salary set";
         }
         return null;
+    }
+
+    /** The employee's fixed monthly basic salary: from the user, otherwise from the employee profile. */
+    public BigDecimal resolveBasicSalary(User employee) {
+        if (employee == null) return BigDecimal.ZERO;
+        if (employee.getBasicSalary() != null && employee.getBasicSalary() > 0) {
+            return BigDecimal.valueOf(employee.getBasicSalary());
+        }
+        if (employeeProfileRepository != null) {
+            Optional<EmployeeProfile> profileOpt = employeeProfileRepository.findByUserId(employee.getId());
+            if (profileOpt.isPresent() && profileOpt.get().getBasicSalary() != null && profileOpt.get().getBasicSalary() > 0) {
+                return BigDecimal.valueOf(profileOpt.get().getBasicSalary());
+            }
+        }
+        return BigDecimal.ZERO;
     }
 
     /**

@@ -95,6 +95,14 @@ public class PayrollController {
         return ResponseEntity.ok(regenerated);
     }
 
+    /** Work out every DRAFT payroll of the period again: tax on the fixed basic salary, daily rate by calendar days. */
+    @PostMapping("/period/{periodId}/recalculate-drafts")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
+    public ResponseEntity<java.util.Map<String, Object>> recalculateDrafts(@PathVariable Long periodId, HttpServletRequest request) {
+        verifyElevatedAccess(request);
+        return ResponseEntity.ok(payRollService.recalculateDrafts(periodId, getRequestingUserId(request)));
+    }
+
     @GetMapping("/period/{periodId}")
     @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<List<PayRollDto>> getPayrollsByPeriod(@PathVariable Long periodId, HttpServletRequest request) {

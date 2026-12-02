@@ -295,7 +295,7 @@ public class PayRollService {
                 .findByEmployeeIdAndPayrollPeriodId(employeeId, periodId)
                 .orElseThrow(() -> new RuntimeException("Attendance summary not found"));
 
-        double basicSalary = payroll.getUser().getBasicSalary() != null ? payroll.getUser().getBasicSalary() : 0.0;
+        double basicSalary = payrollGenerationHelper.resolveBasicSalary(payroll.getUser()).doubleValue();
         int workingDays = attendanceSummary.getWorkingDays() != null ? attendanceSummary.getWorkingDays() : 26;
 
         // Daily rate = monthly salary / calendar days of the month (company rule)
@@ -319,6 +319,68 @@ public class PayRollService {
         Payroll saved = payrollRepository.save(payroll);
         payrollGenerationHelper.syncIncomeTaxItem(saved, incomeTaxBd);
         return mapToDto(saved);
+    }
+
+    /**
+     * Works out every DRAFT payroll of a period again with the current rules:
+     * daily rate = fixed basic salary / calendar days of the month, FBR tax on the fixed
+     * basic salary (unless HR set their own amount). Attendance days, bonuses, allowances
+     * and manual deductions are kept. Approved and paid payrolls are not touched.
+     */
+    @Transactional
+    public java.util.Map<String, Object> recalculateDrafts(Long payrollPeriodId, Long performedBy) {
+        PayrollPeriod period = payrollPeriodRepository.findById(payrollPeriodId)
+                .orElseThrow(() -> new RuntimeException("Payroll period not found"));
+
+        int updated = 0, unchanged = 0, notDraft = 0;
+        List<String> changes = new java.util.ArrayList<>();
+        for (Payroll payroll : payrollRepository.findByPayrollPeriod(period)) {
+            if (payroll.getStatus() != PayrollStatus.DRAFT) { notDraft++; continue; }
+
+            BigDecimal basic = payroll.getBasicSalary() != null && payroll.getBasicSalary() > 0
+                    ? BigDecimal.valueOf(payroll.getBasicSalary())
+                    : payrollGenerationHelper.resolveBasicSalary(payroll.getUser());
+            double oldNet = payroll.getNetSalary() != null ? payroll.getNetSalary() : 0.0;
+            double oldTax = savedTax(payroll);
+
+            payroll.setBasicSalary(basic.doubleValue());
+            payroll.setDailySalary(payrollCalculationService.calculateDailySalaryForMonth(
+                    basic, period.getMonth(), period.getYear()).doubleValue());
+            BigDecimal tax = payrollCalculationService.recalculateTotals(payroll);
+            Payroll saved = payrollRepository.save(payroll);
+            payrollGenerationHelper.syncIncomeTaxItem(saved, tax);
+
+            if (Math.abs(oldNet - saved.getNetSalary()) < 0.005 && Math.abs(oldTax - tax.doubleValue()) < 0.005) {
+                unchanged++;
+                continue;
+            }
+            updated++;
+            String line = String.format("%s: tax %.2f to %.2f, net %.2f to %.2f",
+                    payroll.getUser().getName(), oldTax, tax.doubleValue(), oldNet, saved.getNetSalary());
+            changes.add(line);
+            auditLogService.log("Payroll", saved.getId(), AuditAction.UPDATE,
+                    "Payroll recalculated with tax on fixed basic salary. " + line,
+                    performedBy != null ? performedBy : payroll.getGeneratedBy());
+        }
+
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("updated", updated);
+        result.put("unchanged", unchanged);
+        result.put("notDraft", notDraft);
+        result.put("changes", changes);
+        return result;
+    }
+
+    /** The tax amount saved on the payroll's "Income Tax" line, or 0. */
+    private static double savedTax(Payroll payroll) {
+        if (payroll.getPayrollItems() == null) return 0.0;
+        for (PayrollItem item : payroll.getPayrollItems()) {
+            if (item.getType() == PayrollItemType.DEDUCTION && item.getName() != null
+                    && item.getName().toLowerCase().contains("tax") && item.getAmount() != null) {
+                return item.getAmount();
+            }
+        }
+        return 0.0;
     }
 
     @Transactional(readOnly = true)
@@ -711,6 +773,20 @@ public class PayRollService {
         dto.setFbrTaxDeduction(taxDed);
         dto.setAutoFbrTax(autoTaxBd.doubleValue());
         dto.setFbrTaxOverride(payroll.getFbrTaxOverride());
+        dto.setTaxBasis(payrollCalculationService.describeTaxBasis(basicSalaryBd));
+
+        // A draft made under older rules: tax not on the fixed basic salary, or a daily rate
+        // that is not basic / calendar days. "Recalculate drafts" brings it in line.
+        boolean outdated = false;
+        if (payroll.getStatus() == PayrollStatus.DRAFT) {
+            if (payroll.getFbrTaxOverride() == null && Math.abs(taxDed - autoTaxBd.doubleValue()) >= 0.01) outdated = true;
+            if (payroll.getPayrollPeriod() != null && basicSalaryBd.signum() > 0) {
+                double rule = payrollCalculationService.calculateDailySalaryForMonth(basicSalaryBd,
+                        payroll.getPayrollPeriod().getMonth(), payroll.getPayrollPeriod().getYear()).doubleValue();
+                if (Math.abs(dailySalaryBd.doubleValue() - rule) >= 0.01) outdated = true;
+            }
+        }
+        dto.setOutdated(outdated);
         dto.setManualDeduction(payroll.getManualDeduction() != null ? payroll.getManualDeduction() : 0.0);
         dto.setDeductionNote(payroll.getDeductionNote());
         dto.setUnpaidLeaveDeduction(unpaidDedBd.doubleValue());
