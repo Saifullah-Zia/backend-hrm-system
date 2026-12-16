@@ -65,6 +65,7 @@ public class EmployeeProfileService {
         dto.setDepartmentId(profile.getDepartment() != null ? profile.getDepartment().getId() : null);
         dto.setPositionId(profile.getPosition() != null ? profile.getPosition().getId() : null);
         dto.setEmploymentStatus(profile.getEmploymentStatus());
+        dto.setEmployeeCode(profile.getEmployeeCode());
         dto.setBiometricPersonId(profile.getBiometricPersonId());
         dto.setBasicSalary(revealSalary ? profile.getBasicSalary() : null);
         dto.setCreatedAt(profile.getCreatedAt());
@@ -110,10 +111,28 @@ public class EmployeeProfileService {
         profile.setEmergencyContactName(dto.getEmergencyContactName());
         profile.setEmergencyContactPhone(dto.getEmergencyContactPhone());
         profile.setEmploymentStatus(dto.getEmploymentStatus());
+        profile.setEmployeeCode(checkedEmployeeCode(dto.getEmployeeCode(), null));
         profile.setBiometricPersonId(dto.getBiometricPersonId());
         profile.setBasicSalary(dto.getBasicSalary());
 
         return profile;
+    }
+
+    /** Trims the company employee ID (blank becomes null) and refuses odd characters or an ID someone else has. */
+    private String checkedEmployeeCode(String raw, Long ownProfileId) {
+        String code = raw == null ? "" : raw.trim();
+        if (code.isEmpty()) return null;
+        if (code.length() > 30 || !code.matches("[A-Za-z0-9][A-Za-z0-9 ._/-]*")) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Employee ID can have up to 30 letters, numbers, spaces and . _ / - and must start with a letter or number.");
+        }
+        for (EmployeeProfile other : employeeProfileRepository.findByEmployeeCodeIgnoreCase(code)) {
+            if (!other.getId().equals(ownProfileId)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Employee ID " + code + " is already used by "
+                        + (other.getFirstName() + " " + other.getLastName()).trim() + ".");
+            }
+        }
+        return code;
     }
 
     // ─────────────────────────────────────────────────────
@@ -254,6 +273,7 @@ public class EmployeeProfileService {
         profile.setEmergencyContactName(dto.getEmergencyContactName());
         profile.setEmergencyContactPhone(dto.getEmergencyContactPhone());
         profile.setEmploymentStatus(dto.getEmploymentStatus());
+        if (dto.getEmployeeCode() != null) profile.setEmployeeCode(checkedEmployeeCode(dto.getEmployeeCode(), id));
         profile.setBiometricPersonId(dto.getBiometricPersonId());
         profile.setBasicSalary(dto.getBasicSalary() != null ? dto.getBasicSalary() : profile.getBasicSalary());
         probationService.updateProbation(profile.getUser(), dto.getJoiningDate());

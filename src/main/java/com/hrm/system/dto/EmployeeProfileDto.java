@@ -36,6 +36,7 @@ public class EmployeeProfileDto {
     private Long departmentId;
     private Long positionId;
     private EmploymentStatus employmentStatus;
+    private String employeeCode; // company employee ID; on update null keeps it, blank clears it
     private Integer biometricPersonId; // Hikvision device Employee ID
     private Double basicSalary; // Base monthly salary used for payroll generation
 

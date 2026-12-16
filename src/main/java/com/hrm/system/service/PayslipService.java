@@ -94,6 +94,9 @@ public class PayslipService {
 
         Map<String, Object> payslipData = new HashMap<>();
         payslipData.put("employeeId", payroll.getUser().getId());
+        String employeeCode = payroll.getUser().getEmployeeProfile() != null
+                ? payroll.getUser().getEmployeeProfile().getEmployeeCode() : null;
+        payslipData.put("employeeCode", employeeCode != null ? employeeCode : "Not added");
         payslipData.put("employeeName", payroll.getUser().getName());
         payslipData.put("employeeEmail", payroll.getUser().getEmail());
         payslipData.put("month", payroll.getPayrollPeriod().getMonth());
@@ -108,7 +111,13 @@ public class PayslipService {
         payslipData.put("absentDays", payroll.getAbsentDays());
         payslipData.put("totalAllowances", payroll.getTotalAllowances());
         payslipData.put("totalBonuses", payroll.getTotalBonuses());
+        payslipData.put("holidayDays", payroll.getHolidayDays());
         payslipData.put("lateDeduction", lateDedBd.doubleValue());
+        payslipData.put("absentDeduction", payrollCalculationService == null ? 0.0 : payrollCalculationService
+                .applyAbsentPolicy(payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0, dailySalaryBd).doubleValue());
+        payslipData.put("unpaidLeaveDeduction", payrollCalculationService == null ? 0.0 : payrollCalculationService
+                .applyUnpaidLeavePolicy(payroll.getUnpaidLeaveDays() != null ? payroll.getUnpaidLeaveDays() : 0, dailySalaryBd).doubleValue());
+        payslipData.put("manualDeduction", payroll.getManualDeduction() != null ? payroll.getManualDeduction() : 0.0);
         payslipData.put("fbrTaxDeduction", taxDed != null ? taxDed : 0.0);
         payslipData.put("totalDeductions", payroll.getTotalDeductions());
         payslipData.put("grossSalary", payroll.getGrossSalary());
@@ -126,6 +135,33 @@ public class PayslipService {
         return value == null ? "" : org.springframework.web.util.HtmlUtils.htmlEscape(value.toString());
     }
 
+    /** A money value from the payslip data; a missing one counts as 0. */
+    private static double money(Map<String, Object> data, String key) {
+        return data.get(key) instanceof Number n ? n.doubleValue() : 0.0;
+    }
+
+    /** A day count from the payslip data; a missing one counts as 0. */
+    private static String days(Map<String, Object> data, String key) {
+        return data.get(key) instanceof Number n ? String.valueOf(n.intValue()) : "0";
+    }
+
+    private static String dayCount(Map<String, Object> data, String key) {
+        String n = days(data, key);
+        return n + (n.equals("1") ? " day" : " days");
+    }
+
+    private static String dateTime(Object value) {
+        return value instanceof java.time.LocalDateTime t
+                ? t.format(java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy, h:mm a", java.util.Locale.ENGLISH))
+                : "Not yet";
+    }
+
+    private static boolean isTaxItem(PayrollItem item) {
+        return item.getType() == PayrollItemType.DEDUCTION && item.getName() != null && item.getName().toLowerCase().contains("tax");
+    }
+
+    // The payroll's employee and period load lazily, so the whole payslip is built in one transaction.
+    @Transactional(readOnly = true)
     public String generatePayslipHtml(Long payrollId, Long requestingUserId, boolean isPrivileged) {
         Map<String, Object> data = getPayslipData(payrollId, requestingUserId, isPrivileged);
 
@@ -155,6 +191,7 @@ public class PayslipService {
 
         html.append("<div class=\"section\">\n");
         html.append("<h3>Employee Information</h3>\n");
+        html.append("<p><span class=\"label\">Employee ID:</span><span class=\"value\">").append(esc(data.get("employeeCode"))).append("</span></p>\n");
         html.append("<p><span class=\"label\">Name:</span><span class=\"value\">").append(esc(data.get("employeeName"))).append("</span></p>\n");
         html.append("<p><span class=\"label\">Email:</span><span class=\"value\">").append(esc(data.get("employeeEmail"))).append("</span></p>\n");
         html.append("</div>\n");
@@ -171,13 +208,16 @@ public class PayslipService {
 
         html.append("<div class=\"section\">\n");
         html.append("<h3>Salary Breakdown</h3>\n");
-        html.append("<p><span class=\"label\">Basic Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", data.get("basicSalary"))).append("</span></p>\n");
-        html.append("<p><span class=\"label\">Daily Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", data.get("dailySalary"))).append("</span></p>\n");
-        html.append("<p><span class=\"label\">Total Allowances:</span><span class=\"value\">PKR ").append(String.format("%.2f", data.get("totalAllowances"))).append("</span></p>\n");
-        html.append("<p><span class=\"label\">Total Bonuses:</span><span class=\"value\">PKR ").append(String.format("%.2f", data.get("totalBonuses"))).append("</span></p>\n");
+        html.append("<p><span class=\"label\">Basic Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "basicSalary"))).append("</span></p>\n");
+        html.append("<p><span class=\"label\">Daily Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "dailySalary"))).append("</span></p>\n");
+        html.append("<p><span class=\"label\">Total Allowances:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "totalAllowances"))).append("</span></p>\n");
+        html.append("<p><span class=\"label\">Total Bonuses:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "totalBonuses"))).append("</span></p>\n");
         html.append("<p><span class=\"label\">Late Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", data.get("lateDeduction") != null ? data.get("lateDeduction") : 0.0)).append("</span></p>\n");
+        if (money(data, "absentDeduction") > 0) html.append("<p><span class=\"label\">Absent Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", money(data, "absentDeduction"))).append("</span></p>\n");
+        if (money(data, "unpaidLeaveDeduction") > 0) html.append("<p><span class=\"label\">Unpaid Leave Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", money(data, "unpaidLeaveDeduction"))).append("</span></p>\n");
+        if (money(data, "manualDeduction") > 0) html.append("<p><span class=\"label\">Other Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", money(data, "manualDeduction"))).append("</span></p>\n");
         html.append("<p><span class=\"label\">FBR Tax Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", data.get("fbrTaxDeduction") != null ? data.get("fbrTaxDeduction") : 0.0)).append("</span></p>\n");
-        html.append("<p><span class=\"label\">Total Deductions:</span><span class=\"value\" style=\"color:#dc2626; font-weight:bold;\">- PKR ").append(String.format("%.2f", data.get("totalDeductions"))).append("</span></p>\n");
+        html.append("<p><span class=\"label\">Total Deductions:</span><span class=\"value\" style=\"color:#dc2626; font-weight:bold;\">- PKR ").append(String.format("%.2f", money(data, "totalDeductions"))).append("</span></p>\n");
         
         List<PayrollItem> items = (List<PayrollItem>) data.get("items");
         if (items != null && !items.isEmpty()) {
@@ -197,8 +237,8 @@ public class PayslipService {
             html.append("</div>\n");
         }
 
-        html.append("<p class=\"total\"><span class=\"label\">Gross Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", data.get("grossSalary"))).append("</span></p>\n");
-        html.append("<p class=\"total\"><span class=\"label\">Net Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", data.get("netSalary"))).append("</span></p>\n");
+        html.append("<p class=\"total\"><span class=\"label\">Gross Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "grossSalary"))).append("</span></p>\n");
+        html.append("<p class=\"total\"><span class=\"label\">Net Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "netSalary"))).append("</span></p>\n");
         html.append("</div>\n");
 
         html.append("<div class=\"section\">\n");
@@ -215,6 +255,7 @@ public class PayslipService {
         return html.toString();
     }
 
+    @Transactional(readOnly = true)
     public byte[] generatePayslipPdf(Long payrollId, Long requestingUserId, boolean isPrivileged) {
         Map<String, Object> data = getPayslipData(payrollId, requestingUserId, isPrivileged);
 
@@ -226,69 +267,96 @@ public class PayslipService {
             PdfFont font = PdfFontFactory.createFont(StandardFonts.HELVETICA);
             PdfFont boldFont = PdfFontFactory.createFont(StandardFonts.HELVETICA_BOLD);
 
+            document.setFontSize(10);
+            document.add(new Paragraph("JCAT Solutions")
+                    .setFont(boldFont)
+                    .setFontSize(16)
+                    .setTextAlignment(TextAlignment.CENTER)
+                    .setMarginBottom(0));
+            document.add(new Paragraph("Rawalpindi, Punjab, Pakistan")
+                    .setFont(font)
+                    .setTextAlignment(TextAlignment.CENTER)
+                    .setMarginTop(0)
+                    .setMarginBottom(6));
             document.add(new Paragraph("PAYSLIP")
                     .setFont(boldFont)
-                    .setFontSize(24)
+                    .setFontSize(18)
                     .setTextAlignment(TextAlignment.CENTER)
-                    .setMarginBottom(10));
+                    .setMarginBottom(2));
 
             document.add(new Paragraph(data.get("month") + " " + data.get("year"))
                     .setFont(font)
-                    .setFontSize(16)
+                    .setFontSize(12)
                     .setTextAlignment(TextAlignment.CENTER)
-                    .setMarginBottom(30));
+                    .setMarginBottom(4));
 
             document.add(new Paragraph("Employee Information")
                     .setFont(boldFont)
-                    .setFontSize(14)
-                    .setMarginBottom(10));
+                    .setFontSize(12)
+                    .setMarginBottom(4));
 
             Table employeeTable = new Table(2);
+            employeeTable.addCell(createCell("Employee ID:", boldFont));
+            employeeTable.addCell(createCell(data.get("employeeCode").toString(), font));
             employeeTable.addCell(createCell("Name:", boldFont));
             employeeTable.addCell(createCell(data.get("employeeName").toString(), font));
             employeeTable.addCell(createCell("Email:", boldFont));
             employeeTable.addCell(createCell(data.get("employeeEmail").toString(), font));
-            document.add(employeeTable.setMarginBottom(20));
+            document.add(employeeTable.setMarginBottom(4));
 
             document.add(new Paragraph("Attendance Summary")
                     .setFont(boldFont)
-                    .setFontSize(14)
-                    .setMarginBottom(10));
+                    .setFontSize(12)
+                    .setMarginBottom(4));
 
             Table attendanceTable = new Table(3);
             attendanceTable.addCell(createCell("Working Days:", boldFont));
             attendanceTable.addCell(createCell("Present Days:", boldFont));
             attendanceTable.addCell(createCell("Late Days:", boldFont));
-            attendanceTable.addCell(createCell(data.get("workingDays").toString(), font));
-            attendanceTable.addCell(createCell(data.get("presentDays").toString(), font));
-            attendanceTable.addCell(createCell(data.get("lateDays").toString(), font));
+            attendanceTable.addCell(createCell(days(data, "workingDays"), font));
+            attendanceTable.addCell(createCell(days(data, "presentDays"), font));
+            attendanceTable.addCell(createCell(days(data, "lateDays"), font));
             attendanceTable.addCell(createCell("Paid Leave:", boldFont));
             attendanceTable.addCell(createCell("Unpaid Leave:", boldFont));
             attendanceTable.addCell(createCell("Absent Days:", boldFont));
-            attendanceTable.addCell(createCell(data.get("paidLeaveDays").toString(), font));
-            attendanceTable.addCell(createCell(data.get("unpaidLeaveDays").toString(), font));
-            attendanceTable.addCell(createCell(data.get("absentDays").toString(), font));
-            document.add(attendanceTable.setMarginBottom(20));
+            attendanceTable.addCell(createCell(days(data, "paidLeaveDays"), font));
+            attendanceTable.addCell(createCell(days(data, "unpaidLeaveDays"), font));
+            attendanceTable.addCell(createCell(days(data, "absentDays"), font));
+            attendanceTable.addCell(createCell("Holidays (paid):", boldFont));
+            attendanceTable.addCell(createCell(days(data, "holidayDays"), font));
+            attendanceTable.addCell(createCell("", font));
+            document.add(attendanceTable.setMarginBottom(4));
 
             document.add(new Paragraph("Salary Breakdown")
                     .setFont(boldFont)
-                    .setFontSize(14)
-                    .setMarginBottom(10));
+                    .setFontSize(12)
+                    .setMarginBottom(4));
 
             Table salaryTable = new Table(2);
             salaryTable.addCell(createCell("Basic Salary:", boldFont));
-            salaryTable.addCell(createCell("PKR " + String.format("%.2f", data.get("basicSalary")), font));
+            salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "basicSalary")), font));
             salaryTable.addCell(createCell("Daily Salary:", boldFont));
-            salaryTable.addCell(createCell("PKR " + String.format("%.2f", data.get("dailySalary")), font));
+            salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "dailySalary")), font));
             salaryTable.addCell(createCell("Total Allowances:", boldFont));
-            salaryTable.addCell(createCell("PKR " + String.format("%.2f", data.get("totalAllowances")), font));
+            salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "totalAllowances")), font));
             salaryTable.addCell(createCell("Total Bonuses:", boldFont));
-            salaryTable.addCell(createCell("PKR " + String.format("%.2f", data.get("totalBonuses")), font));
+            salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "totalBonuses")), font));
 
             salaryTable.addCell(createCell("Late Deduction:", font));
             Cell lateCell = createCell("- PKR " + String.format("%.2f", data.get("lateDeduction") != null ? data.get("lateDeduction") : 0.0), font);
             lateCell.setFontColor(ColorConstants.RED);
             salaryTable.addCell(lateCell);
+
+            for (String[] row : new String[][] {
+                    {"Absent Deduction (" + dayCount(data, "absentDays") + "):", "absentDeduction"},
+                    {"Unpaid Leave Deduction (" + dayCount(data, "unpaidLeaveDays") + "):", "unpaidLeaveDeduction"},
+                    {"Other Deduction:", "manualDeduction"}}) {
+                if (money(data, row[1]) <= 0) continue;
+                salaryTable.addCell(createCell(row[0], font));
+                Cell amount = createCell("- PKR " + String.format("%.2f", money(data, row[1])), font);
+                amount.setFontColor(ColorConstants.RED);
+                salaryTable.addCell(amount);
+            }
 
             salaryTable.addCell(createCell("FBR Tax Deduction:", font));
             Cell taxCell = createCell("- PKR " + String.format("%.2f", data.get("fbrTaxDeduction") != null ? data.get("fbrTaxDeduction") : 0.0), font);
@@ -296,41 +364,42 @@ public class PayslipService {
             salaryTable.addCell(taxCell);
 
             salaryTable.addCell(createCell("Total Deductions:", boldFont));
-            Cell deductionCell = createCell("- PKR " + String.format("%.2f", data.get("totalDeductions")), boldFont);
+            Cell deductionCell = createCell("- PKR " + String.format("%.2f", money(data, "totalDeductions")), boldFont);
             deductionCell.setFontColor(ColorConstants.RED);
             salaryTable.addCell(deductionCell);
 
             List<PayrollItem> pdfItems = (List<PayrollItem>) data.get("items");
             if (pdfItems != null && !pdfItems.isEmpty()) {
                 for (PayrollItem item : pdfItems) {
+                    if (isTaxItem(item)) continue; // already shown as FBR Tax Deduction
                     salaryTable.addCell(createCell("  • " + item.getName() + " (" + item.getType() + "):", font));
                     salaryTable.addCell(createCell("PKR " + String.format("%.2f", item.getAmount()), font));
                 }
             }
 
             salaryTable.addCell(createCell("Gross Salary:", boldFont));
-            salaryTable.addCell(createCell("PKR " + String.format("%.2f", data.get("grossSalary")), boldFont));
+            salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "grossSalary")), boldFont));
             salaryTable.addCell(createCell("Net Salary:", boldFont));
-            Cell netSalaryCell = createCell("PKR " + String.format("%.2f", data.get("netSalary")), boldFont);
+            Cell netSalaryCell = createCell("PKR " + String.format("%.2f", money(data, "netSalary")), boldFont);
             netSalaryCell.setFontColor(ColorConstants.GREEN);
             netSalaryCell.setFontSize(14);
             salaryTable.addCell(netSalaryCell);
-            document.add(salaryTable.setMarginBottom(20));
+            document.add(salaryTable.setMarginBottom(4));
 
             document.add(new Paragraph("Payment Status")
                     .setFont(boldFont)
-                    .setFontSize(14)
-                    .setMarginBottom(10));
+                    .setFontSize(12)
+                    .setMarginBottom(4));
 
             Table statusTable = new Table(2);
             statusTable.addCell(createCell("Status:", boldFont));
             statusTable.addCell(createCell(data.get("status").toString(), font));
             statusTable.addCell(createCell("Generated At:", boldFont));
-            statusTable.addCell(createCell(data.get("generatedAt").toString(), font));
+            statusTable.addCell(createCell(dateTime(data.get("generatedAt")), font));
             statusTable.addCell(createCell("Approved At:", boldFont));
-            statusTable.addCell(createCell(data.get("approvedAt") != null ? data.get("approvedAt").toString() : "N/A", font));
+            statusTable.addCell(createCell(dateTime(data.get("approvedAt")), font));
             statusTable.addCell(createCell("Paid At:", boldFont));
-            statusTable.addCell(createCell(data.get("paidAt") != null ? data.get("paidAt").toString() : "N/A", font));
+            statusTable.addCell(createCell(dateTime(data.get("paidAt")), font));
             document.add(statusTable);
 
             document.close();
@@ -344,6 +413,6 @@ public class PayslipService {
     private Cell createCell(String text, PdfFont font) {
         return new Cell()
                 .add(new Paragraph(text).setFont(font))
-                .setPadding(5);
+                .setPadding(2);
     }
 }

@@ -22,6 +22,7 @@ public class LeaveDto {
 
     private Long userId;
     private String userName;
+    private String employeeCode; // company employee ID from the profile, null when not added
 
     private Integer durationDays; // computed days for this request
 

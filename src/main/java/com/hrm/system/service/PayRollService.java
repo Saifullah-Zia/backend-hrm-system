@@ -720,6 +720,9 @@ public class PayRollService {
         dto.setId(payroll.getId());
         dto.setUserId(payroll.getUser().getId());
         dto.setUserName(payroll.getUser().getName());
+        if (payroll.getUser().getEmployeeProfile() != null) {
+            dto.setEmployeeCode(payroll.getUser().getEmployeeProfile().getEmployeeCode());
+        }
         dto.setSalary(payroll.getBasicSalary());
         dto.setBonuses(payroll.getTotalBonuses());
         dto.setDeductions(payroll.getTotalDeductions());

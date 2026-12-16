@@ -13,6 +13,7 @@ public class PayRollDto {
     private Long id;
     private Long userId;
     private String userName;
+    private String employeeCode;        // company employee ID from the profile, null when not added
     private String month;
     private Double salary;      // Changed from double to Double
     private Double bonuses;     // Changed from double to Double

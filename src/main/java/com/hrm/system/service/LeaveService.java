@@ -408,6 +408,7 @@ public class LeaveService {
                 .id(leave.getId())
                 .userId(leave.getUser().getId())
                 .userName(leave.getUser().getName())
+                .employeeCode(leave.getUser().getEmployeeProfile() != null ? leave.getUser().getEmployeeProfile().getEmployeeCode() : null)
                 .leaveType(leave.getType())
                 .startDate(leave.getStartDate())
                 .endDate(leave.getEndDate())

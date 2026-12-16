@@ -38,6 +38,7 @@ public class UserDTO {
     private java.time.LocalDateTime createdAt;
 
     // from the employee profile, when there is one
+    private String employeeCode;
     private String departmentName;
     private String positionTitle;
 }

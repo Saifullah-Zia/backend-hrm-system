@@ -58,6 +58,27 @@ public class UserService implements UserDetailsService {
                 .orElseThrow(() -> status(org.springframework.http.HttpStatus.NOT_FOUND, "User not found"));
     }
 
+    private static boolean callerIsSuperadmin() {
+        org.springframework.security.core.Authentication auth =
+                org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        return auth != null && auth.getAuthorities().stream().anyMatch(a -> "ROLE_SUPERADMIN".equals(a.getAuthority()));
+    }
+
+    /** The account to act on. Admins manage everyone except Super Admins. */
+    public User getManageableUser(Long id) {
+        User user = findUser(id);
+        if (user.getRole() == com.hrm.system.model.Role.SUPERADMIN && !callerIsSuperadmin()) {
+            throw status(org.springframework.http.HttpStatus.FORBIDDEN, "Only a Super Admin can change a Super Admin account.");
+        }
+        return user;
+    }
+
+    private static void requireMayGrant(com.hrm.system.model.Role role) {
+        if (role == com.hrm.system.model.Role.SUPERADMIN && !callerIsSuperadmin()) {
+            throw status(org.springframework.http.HttpStatus.FORBIDDEN, "Only a Super Admin can make someone a Super Admin.");
+        }
+    }
+
     /** Active Super Admins other than the given user. */
     private long otherActiveSuperadmins(Long exceptId) {
         return userRepository.findByRole(com.hrm.system.model.Role.SUPERADMIN).stream()
@@ -82,7 +103,20 @@ public class UserService implements UserDetailsService {
         return clean;
     }
 
-    public UserDTO createUser(User user) {
+    public UserDTO createUser(User request) {
+        requireMayGrant(request.getRole());
+        // Copied into a new account, so an id in the request can never overwrite an existing one.
+        User user = new User();
+        user.setName(request.getName());
+        user.setEmail(request.getEmail());
+        user.setPassword(request.getPassword());
+        user.setRole(request.getRole());
+        user.setBasicSalary(request.getBasicSalary());
+        user.setProbationStatus(request.getProbationStatus());
+        user.setProbationStartDate(request.getProbationStartDate());
+        user.setProbationEndDate(request.getProbationEndDate());
+        user.setWebCheckInAllowed(request.isWebCheckInAllowed());
+        user.setOutsideAccessAllowed(request.isOutsideAccessAllowed());
         user.setEmail(requireFreeEmail(user.getEmail(), null));
         AuthService.requirePasswordLength(user.getPassword());
         user.setName(user.getName() == null ? null : user.getName().trim());
@@ -130,8 +164,8 @@ public class UserService implements UserDetailsService {
     }
 
     public UserDTO updateUser(Long id, User userDetails) {
-        User existingUser = userRepository.findById(id)
-                .orElseThrow(() -> new RuntimeException("User not found with ID " + id));
+        User existingUser = getManageableUser(id);
+        requireMayGrant(userDetails.getRole());
 
         if (userDetails.getName() != null && !userDetails.getName().isBlank()) {
             existingUser.setName(userDetails.getName().trim());
@@ -199,7 +233,7 @@ public class UserService implements UserDetailsService {
 
     /** Stops the person signing in (existing sessions end at once) but keeps all their records. */
     public UserDTO deactivateUser(Long id) {
-        User user = findUser(id);
+        User user = getManageableUser(id);
         Long me = currentUserId();
         if (id.equals(me)) {
             throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "You cannot deactivate your own account.");
@@ -223,7 +257,7 @@ public class UserService implements UserDetailsService {
 
     /** Lets a deactivated person sign in again, or switches on an account whose email was never verified. */
     public UserDTO activateUser(Long id) {
-        User user = findUser(id);
+        User user = getManageableUser(id);
         boolean neverVerified = !user.isEnabled() && !user.isDeactivated();
         user.setEnabled(true);
         user.setDeactivatedAt(null);
@@ -238,11 +272,11 @@ public class UserService implements UserDetailsService {
         return convertToDTO(saved);
     }
 
-    // ─── Password set by a Super Admin ─────────────────────────────────────
+    // ─── Password set by HR ─────────────────────────────────────
 
     /** Sets a new password, signs the person out everywhere, and makes them choose their own next time. */
     public void setPasswordByAdmin(Long id, String newPassword) {
-        User user = findUser(id);
+        User user = getManageableUser(id);
         if (id.equals(currentUserId())) {
             throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "Change your own password in Settings.");
         }
@@ -257,10 +291,6 @@ public class UserService implements UserDetailsService {
         user.setResetPasswordExpiry(null);
         user.setResetPasswordAttempts(0);
         userRepository.save(user);
-    }
-
-    public User getUserEntity(Long id) {
-        return findUser(id);
     }
 
     // ─── Delete (only accounts without any history) ─────────────────────────
@@ -278,7 +308,7 @@ public class UserService implements UserDetailsService {
      */
     @Transactional(readOnly = true)
     public java.util.Map<String, Object> deleteCheck(Long id) {
-        findUser(id);
+        getManageableUser(id);
         java.util.List<String> history = new java.util.ArrayList<>();
         long n;
         if ((n = countFor("Attendance", "user", id)) > 0) history.add(n + " attendance " + (n == 1 ? "record" : "records"));
@@ -294,7 +324,7 @@ public class UserService implements UserDetailsService {
     }
 
     public void deleteUser(Long id) {
-        User user = findUser(id);
+        User user = getManageableUser(id);
         if (id.equals(currentUserId())) {
             throw status(org.springframework.http.HttpStatus.BAD_REQUEST, "You cannot delete your own account.");
         }
@@ -372,6 +402,7 @@ public class UserService implements UserDetailsService {
         }
         dto.setCreatedAt(user.getCreatedAt());
         if (profile != null) {
+            dto.setEmployeeCode(profile.getEmployeeCode());
             dto.setDepartmentName(profile.getDepartment() != null ? profile.getDepartment().getName() : null);
             dto.setPositionTitle(profile.getPosition() != null ? profile.getPosition().getTitle() : null);
         }

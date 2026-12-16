@@ -20,6 +20,7 @@ public interface EmployeeProfileRepository extends JpaRepository<EmployeeProfile
     @Query("SELECT e FROM EmployeeProfile e JOIN FETCH e.user LEFT JOIN FETCH e.department WHERE e.position.id = :positionId ORDER BY LOWER(e.firstName), LOWER(e.lastName)")
     List<EmployeeProfile> findByPositionIdWithUser(@Param("positionId") Long positionId);
     Optional<EmployeeProfile> findByUserId(Long userId);
+    List<EmployeeProfile> findByEmployeeCodeIgnoreCase(String employeeCode);
     Optional<EmployeeProfile> findByBiometricPersonId(Integer biometricPersonId);
     long countByBiometricPersonIdIsNotNull();
 

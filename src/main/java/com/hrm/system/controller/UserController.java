@@ -36,7 +36,7 @@ public class UserController {
 
     // ─── Create user ──────────────────────────────────────────────────────
     @PostMapping
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<UserDTO> createUser(@RequestBody User user) {
         if (user.getPassword() == null) {
             throw new RuntimeException("Password is null");
@@ -84,14 +84,14 @@ public class UserController {
 
     // ─── Update user ──────────────────────────────────────────────────────
     @PutMapping("/{id}")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<UserDTO> updateUser(@PathVariable Long id, @RequestBody User user) {
         return ResponseEntity.ok(userService.updateUser(id, user));
     }
 
     // ─── Delete user ──────────────────────────────────────────────────────
     @DeleteMapping("/{id}")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<Map<String, String>> deleteUser(@PathVariable Long id) {
         userService.deleteUser(id);
         Map<String, String> response = new HashMap<>();
@@ -99,28 +99,28 @@ public class UserController {
         return ResponseEntity.ok(response);
     }
 
-    // ─── Account actions (Super Admin) ─────────────────────────────────────
+    // ─── Account actions (HR; only a Super Admin may act on a Super Admin) ─────────────────────────────────────
     @GetMapping("/{id}/delete-check")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<Map<String, Object>> deleteCheck(@PathVariable Long id) {
         return ResponseEntity.ok(userService.deleteCheck(id));
     }
 
     @PostMapping("/{id}/deactivate")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<UserDTO> deactivate(@PathVariable Long id) {
         return ResponseEntity.ok(userService.deactivateUser(id));
     }
 
     @PostMapping("/{id}/activate")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<UserDTO> activate(@PathVariable Long id) {
         return ResponseEntity.ok(userService.activateUser(id));
     }
 
-    /** Sets a password chosen by the Super Admin; the person must change it at next sign-in. */
+    /** Sets a password chosen by HR; the person must change it at next sign-in. */
     @PostMapping("/{id}/set-password")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<Map<String, String>> setPassword(@PathVariable Long id, @RequestBody Map<String, String> body) {
         rateLimiter.consume("admin-set-password:" + accessGuard.currentUserId(), 20, java.time.Duration.ofHours(1));
         userService.setPasswordByAdmin(id, body.get("newPassword"));
@@ -129,11 +129,11 @@ public class UserController {
 
     /** Emails the person a reset code so they choose the new password themselves. */
     @PostMapping("/{id}/send-password-reset")
-    @PreAuthorize("hasRole('SUPERADMIN')")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
     public ResponseEntity<Map<String, String>> sendPasswordReset(@PathVariable Long id,
                                                                  jakarta.servlet.http.HttpServletRequest request) {
         rateLimiter.consume("admin-reset-email:" + id, 5, java.time.Duration.ofHours(1));
-        User user = userService.getUserEntity(id);
+        User user = userService.getManageableUser(id);
         String origin = request.getHeader("Origin");
         String resetPage = origin != null && com.hrm.system.config.SecurityConfig.ALLOWED_ORIGINS.contains(origin)
                 ? origin + "/auth/reset-password?email=" + java.net.URLEncoder.encode(user.getEmail(), java.nio.charset.StandardCharsets.UTF_8)

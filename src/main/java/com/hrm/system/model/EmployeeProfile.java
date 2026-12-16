@@ -54,6 +54,10 @@ public class EmployeeProfile {
     @Enumerated(EnumType.STRING)
     private EmploymentStatus employmentStatus; // ACTIVE, INACTIVE, TERMINATED
 
+    /** The company's own employee ID, typed by HR and shown on exports and payslips. Not the database id. */
+    @Column(name = "employee_code", length = 30, unique = true)
+    private String employeeCode;
+
     @Column(name = "biometric_person_id")
     private Integer biometricPersonId; // Hikvision device Employee ID
 
