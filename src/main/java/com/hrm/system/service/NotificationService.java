@@ -79,6 +79,7 @@ public class NotificationService {
 
     public static final String TYPE_NOTICE = "NOTICE_RECEIVED";
     public static final String TYPE_PAYROLL = "PAYROLL";
+    public static final String TYPE_RESIGNATION = "RESIGNATION";
 
     /** Statuses an employee is allowed to see on the My Payslips page. */
     private static final Set<PayrollStatus> EMPLOYEE_VISIBLE_PAYROLL_STATUSES =
@@ -91,12 +92,19 @@ public class NotificationService {
         Map<String, Long> counts = new HashMap<>();
         counts.put("notices", notices != null ? notices : 0L);
         counts.put("payslips", payslips != null ? payslips : 0L);
+        Long resignation = notificationRepository.countDistinctUnreadReferencesByType(userId, TYPE_RESIGNATION);
+        counts.put("resignation", resignation != null ? resignation : 0L);
         return counts;
     }
 
     @Transactional
     public void markNoticesAsRead(Long userId) {
         notificationRepository.markAllAsReadByType(userId, TYPE_NOTICE);
+    }
+
+    @Transactional
+    public void markResignationAsRead(Long userId) {
+        notificationRepository.markAllAsReadByType(userId, TYPE_RESIGNATION);
     }
 
     @Transactional

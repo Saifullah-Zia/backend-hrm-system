@@ -23,6 +23,8 @@ public interface ResignationRepository extends JpaRepository<Resignation, Long> 
 
     List<Resignation> findByStatus(ResignationStatus status);
 
+    long countByStatus(ResignationStatus status);
+
     @Query("SELECT r FROM Resignation r WHERE r.lastWorkingDay <= :today AND r.status = 'APPROVED'")
     List<Resignation> findResignationsDueForCompletion(@Param("today") LocalDate today);
 

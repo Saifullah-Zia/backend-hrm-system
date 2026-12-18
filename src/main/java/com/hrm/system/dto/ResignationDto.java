@@ -37,6 +37,7 @@ public class ResignationDto {
         private Long   id;
         private Long   employeeId;
         private String employeeName;
+        private String employeeCode;
         private String employeeDepartment;
         private String employeePosition;
 

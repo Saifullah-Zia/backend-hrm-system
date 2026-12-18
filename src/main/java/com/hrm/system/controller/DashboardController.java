@@ -4,6 +4,8 @@ import com.hrm.system.model.CorrectionStatus;
 import com.hrm.system.model.LeaveStatus;
 import com.hrm.system.repository.AttendanceCorrectionRequestRepository;
 import com.hrm.system.repository.LeaveRepository;
+import com.hrm.system.repository.ResignationRepository;
+import com.hrm.system.enumm.ResignationStatus;
 import com.hrm.system.service.ProbationService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -22,6 +24,7 @@ public class DashboardController {
     private final LeaveRepository leaveRepository;
     private final AttendanceCorrectionRequestRepository correctionRepository;
     private final ProbationService probationService;
+    private final ResignationRepository resignationRepository;
 
     /** Numbers for the HR sidebar badges, so the sidebar never downloads the full lists. */
     @GetMapping("/pending-counts")
@@ -30,6 +33,7 @@ public class DashboardController {
         return ResponseEntity.ok(Map.of(
                 "leaves", leaveRepository.countByStatus(LeaveStatus.PENDING),
                 "corrections", correctionRepository.countByStatus(CorrectionStatus.PENDING),
-                "probation", (long) probationService.getAwaitingConfirmation().size()));
+                "probation", (long) probationService.getAwaitingConfirmation().size(),
+                "resignations", resignationRepository.countByStatus(ResignationStatus.PENDING)));
     }
 }

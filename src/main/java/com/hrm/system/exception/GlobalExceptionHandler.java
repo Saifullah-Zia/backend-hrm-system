@@ -30,7 +30,11 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
     public ResponseEntity<String> handleConflict(org.springframework.dao.DataIntegrityViolationException ex) {
-        log.warn("Data conflict: {}", ex.getMostSpecificCause().getMessage());
+        String cause = String.valueOf(ex.getMostSpecificCause().getMessage());
+        log.warn("Data conflict: {}", cause);
+        if (cause.contains("value too long")) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body("Some of the text is too long. Please shorten it and try again.");
+        }
         return ResponseEntity.status(HttpStatus.CONFLICT).body("This record already exists or is still in use.");
     }
 

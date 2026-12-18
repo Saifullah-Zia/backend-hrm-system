@@ -120,6 +120,17 @@ public class NotificationController {
         return ResponseEntity.ok().build();
     }
 
+    // Called when the employee opens "My Resignation"
+    @PutMapping("/read/resignation")
+    public ResponseEntity<Void> markResignationAsRead() {
+        Long userId = getCurrentUserId();
+        if (userId == null) {
+            return ResponseEntity.status(401).build();
+        }
+        notificationService.markResignationAsRead(userId);
+        return ResponseEntity.ok().build();
+    }
+
     @PutMapping("/read/all")
     public ResponseEntity<Void> markAllAsRead() {
         Long userId = getCurrentUserId();

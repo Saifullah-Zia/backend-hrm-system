@@ -30,6 +30,7 @@ public class ResignationService {
     private final UserRepository userRepository;
     private final OffboardingTaskRepository offboardingTaskRepository;
     private final NotificationService notificationService;
+    private final EmailService emailService;
 
     private static final String NOTIF_TYPE = "RESIGNATION";
 
@@ -38,6 +39,18 @@ public class ResignationService {
 
     @Transactional
     public ResignationDto.Response submitResignation(ResignationDto.Request request) {
+        if (request.getEmployeeId() == null || request.getResignationDate() == null || request.getLastWorkingDay() == null) {
+            throw new BadRequestException("Resignation date and last working day are required.");
+        }
+        if (request.getReason() == null || request.getReason().isBlank()) {
+            throw new BadRequestException("Please write your reason for leaving.");
+        }
+        if (request.getReason().length() > MAX_LETTER_LENGTH) {
+            throw new BadRequestException("The letter is too long. Please keep it under " + MAX_LETTER_LENGTH + " characters.");
+        }
+        if (request.getLastWorkingDay().isBefore(request.getResignationDate())) {
+            throw new BadRequestException("The last working day cannot be before the resignation date.");
+        }
 
         boolean alreadyExists = resignationRepository.existsByEmployeeProfile_IdAndStatusIn(
                 request.getEmployeeId(),
@@ -56,8 +69,10 @@ public class ResignationService {
                 .employeeProfile(employee)
                 .resignationDate(request.getResignationDate())
                 .lastWorkingDay(request.getLastWorkingDay())
-                .reason(request.getReason())
+                .reason(request.getReason().trim())
                 .resignationType(request.getResignationType())
+                // Company policy: one month's notice. HR can change this date when approving.
+                .noticePeriodEndDate(request.getResignationDate().plusMonths(NOTICE_MONTHS))
                 .status(ResignationStatus.PENDING)
                 .build();
 
@@ -83,8 +98,133 @@ public class ResignationService {
                 employeeUserId,
                 saved.getId()
         );
+        emailHrAboutNewResignation(saved, employee, employeeName, employeeUserId);
 
         return mapToResponse(saved);
+    }
+
+    /** Notice period required by company policy. Shorter notice is allowed but flagged to HR. */
+    public static final int NOTICE_MONTHS = 1;
+    private static final int MAX_LETTER_LENGTH = 10000;
+
+    private static final java.time.format.DateTimeFormatter EMAIL_DATE =
+            java.time.format.DateTimeFormatter.ofPattern("d MMMM yyyy");
+
+    /**
+     * Emails every active Super Admin and Admin (HR). Sent in the background once the resignation
+     * is saved, so a mail problem never blocks or undoes the employee's submission.
+     */
+    private void emailHrAboutNewResignation(Resignation r, EmployeeProfile employee, String employeeName, Long employeeUserId) {
+        List<String> recipients = new java.util.ArrayList<>();
+        for (Role role : new Role[]{Role.SUPERADMIN, Role.ADMIN}) {
+            for (User u : userRepository.findByRole(role)) {
+                if (u.isDeactivated() || u.getEmail() == null || u.getEmail().isBlank()) continue;
+                if (u.getId().equals(employeeUserId)) continue;
+                if (!recipients.contains(u.getEmail())) recipients.add(u.getEmail());
+            }
+        }
+        if (recipients.isEmpty()) return;
+
+        String code = employee.getEmployeeCode() == null || employee.getEmployeeCode().isBlank()
+                ? "Not added" : employee.getEmployeeCode();
+        String department = employee.getDepartment() != null && employee.getDepartment().getName() != null
+                ? employee.getDepartment().getName() : "Not added";
+        String type = r.getResignationType() == null ? "Not given"
+                : r.getResignationType().name().charAt(0) + r.getResignationType().name().substring(1).toLowerCase();
+        long noticeDays = java.time.temporal.ChronoUnit.DAYS.between(r.getResignationDate(), r.getLastWorkingDay());
+        String subject = "Resignation submitted: " + employeeName;
+        String html = resignationEmailHtml(employeeName, code, department, type,
+                r.getResignationDate().format(EMAIL_DATE), r.getLastWorkingDay().format(EMAIL_DATE),
+                noticeDays, r.getReason());
+
+        sendEmailsAfterCommit(recipients, subject, html);
+    }
+
+    /** Sends in the background after the change is saved, so mail problems never block or undo it. */
+    private void sendEmailsAfterCommit(List<String> recipients, String subject, String html) {
+        if (recipients.isEmpty()) return;
+        Runnable send = () -> java.util.concurrent.CompletableFuture.runAsync(() -> {
+            for (String to : recipients) {
+                try {
+                    emailService.sendHtmlMessage(to, subject, html);
+                } catch (Exception ex) {
+                    org.slf4j.LoggerFactory.getLogger(ResignationService.class)
+                            .warn("Resignation email not sent: {}", ex.getMessage());
+                }
+            }
+        });
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { send.run(); }
+                    });
+        } else {
+            send.run();
+        }
+    }
+
+    private void emailEmployeeAboutDecision(Resignation r, EmployeeProfile emp, String empName) {
+        User account = emp.getUser();
+        if (account == null || account.isDeactivated() || account.getEmail() == null || account.getEmail().isBlank()) return;
+        boolean approved = r.getStatus() == ResignationStatus.APPROVED;
+        java.util.function.Function<String, String> esc = s -> org.springframework.web.util.HtmlUtils.htmlEscape(s == null ? "" : s);
+        String comments = r.getHrComments() == null || r.getHrComments().isBlank() ? null : r.getHrComments();
+        String colour = approved ? "#059669" : "#e11d48";
+        String title = approved ? "Your resignation has been approved" : "Your resignation was not approved";
+        String body = approved
+                ? "HR has approved your resignation. Your last working day is <strong>"
+                        + esc.apply(r.getLastWorkingDay().format(EMAIL_DATE))
+                        + "</strong>. Please open My Resignation in the HRM to see your offboarding checklist."
+                : "HR has reviewed your resignation and did not approve it. Please speak to HR if you have questions.";
+        String html = """
+                <!DOCTYPE html><html><body style="font-family:Arial,sans-serif;color:#111827">
+                <div style="max-width:600px;margin:0 auto;padding:20px">
+                  <div style="background:%s;color:#fff;padding:18px 20px;border-radius:8px 8px 0 0">
+                    <h2 style="margin:0;font-size:20px">%s</h2>
+                  </div>
+                  <div style="background:#f9fafb;padding:20px;border-radius:0 0 8px 8px">
+                    <p style="margin-top:0">Dear %s,</p>
+                    <p>%s</p>
+                    %s
+                    <p>Open <a href="https://jcatsolutions-hrm.vercel.app/dashboard/employee/resignation">My Resignation in the HRM</a>.</p>
+                    <p>Regards,<br>HR, JCAT Solutions</p>
+                  </div>
+                </div></body></html>
+                """.formatted(colour, title, esc.apply(empName), body,
+                comments == null ? "" : "<p style=\"margin:14px 0 6px;font-weight:600\">HR comments</p>"
+                        + "<div style=\"background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:12px;white-space:pre-wrap\">"
+                        + esc.apply(comments) + "</div>");
+        sendEmailsAfterCommit(List.of(account.getEmail()), title, html);
+    }
+
+    private static String resignationEmailHtml(String name, String code, String department, String type,
+                                               String submitted, String lastDay, long noticeDays, String letter) {
+        java.util.function.Function<String, String> esc = s -> org.springframework.web.util.HtmlUtils.htmlEscape(s == null ? "" : s);
+        String notice = noticeDays + (noticeDays == 1 ? " day" : " days");
+        String row = "<tr><td style=\"padding:6px 12px 6px 0;color:#6b7280\">%s</td><td style=\"padding:6px 0;font-weight:600\">%s</td></tr>";
+        return """
+                <!DOCTYPE html><html><body style="font-family:Arial,sans-serif;color:#111827">
+                <div style="max-width:600px;margin:0 auto;padding:20px">
+                  <div style="background:#e11d48;color:#fff;padding:18px 20px;border-radius:8px 8px 0 0">
+                    <h2 style="margin:0;font-size:20px">New resignation submitted</h2>
+                  </div>
+                  <div style="background:#f9fafb;padding:20px;border-radius:0 0 8px 8px">
+                    <p style="margin-top:0"><strong>%s</strong> has submitted a resignation. It is waiting for HR review.</p>
+                    <table style="border-collapse:collapse;font-size:14px">%s%s%s%s%s%s</table>
+                    <p style="margin:18px 0 6px;font-weight:600">Letter</p>
+                    <div style="background:#fff;border:1px solid #e5e7eb;border-radius:8px;padding:14px;white-space:pre-wrap;font-size:14px;line-height:1.5">%s</div>
+                    <p style="margin-top:18px">Open <a href="https://jcatsolutions-hrm.vercel.app/dashboard/admin/resignations">Resignations in the HRM</a> to approve or reject it.</p>
+                  </div>
+                  <p style="text-align:center;font-size:12px;color:#6b7280">JCAT Solutions HRM</p>
+                </div></body></html>
+                """.formatted(esc.apply(name),
+                row.formatted("Employee ID", esc.apply(code)),
+                row.formatted("Department", esc.apply(department)),
+                row.formatted("Type", esc.apply(type)),
+                row.formatted("Submitted on", esc.apply(submitted)),
+                row.formatted("Last working day", esc.apply(lastDay)),
+                row.formatted("Notice given", esc.apply(notice)),
+                esc.apply(letter));
     }
 
     // ─────────────────────────────────────────────────────
@@ -137,6 +277,9 @@ public class ResignationService {
         if (resignation.getStatus() != ResignationStatus.PENDING) {
             throw new BadRequestException("Only PENDING resignations can be approved or rejected");
         }
+        if (request.getStatus() != ResignationStatus.APPROVED && request.getStatus() != ResignationStatus.REJECTED) {
+            throw new BadRequestException("Choose Approve or Reject.");
+        }
 
         User approver = userRepository.findById(approvedByUserId)
                 .orElseThrow(() -> new ResourceNotFoundException(
@@ -145,7 +288,9 @@ public class ResignationService {
         resignation.setStatus(request.getStatus());
         resignation.setHrComments(request.getHrComments());
         resignation.setIsEligibleForRehire(request.getIsEligibleForRehire());
-        resignation.setNoticePeriodEndDate(request.getNoticePeriodEndDate());
+        if (request.getNoticePeriodEndDate() != null) {
+            resignation.setNoticePeriodEndDate(request.getNoticePeriodEndDate());
+        }
         resignation.setApprovedBy(approver);
         resignation.setApprovedAt(LocalDateTime.now());
 
@@ -186,6 +331,7 @@ public class ResignationService {
                 );
             }
         }
+        emailEmployeeAboutDecision(saved, emp, empName);
 
         return mapToResponse(saved);
     }
@@ -193,15 +339,19 @@ public class ResignationService {
     // WITHDRAW a resignation (by employee)
 
     @Transactional
-    public ResignationDto.Response withdrawResignation(Long id, String reason) {
+    public ResignationDto.Response withdrawResignation(Long id, String reason, boolean byHr) {
         Resignation resignation = findResignationById(id);
 
-        if (resignation.getStatus() == ResignationStatus.COMPLETED) {
-            throw new BadRequestException("Cannot withdraw a completed resignation");
+        ResignationStatus status = resignation.getStatus();
+        if (status != ResignationStatus.PENDING && status != ResignationStatus.APPROVED) {
+            throw new BadRequestException("Only a pending or approved resignation can be withdrawn.");
+        }
+        if (status == ResignationStatus.APPROVED && !byHr) {
+            throw new BadRequestException("HR has already approved your resignation. Please contact HR to withdraw it.");
         }
 
         resignation.setStatus(ResignationStatus.WITHDRAWN);
-        resignation.setHrComments("Withdrawn by employee. Reason: " + reason);
+        resignation.setHrComments((byHr ? "Withdrawn by HR. Reason: " : "Withdrawn by employee. Reason: ") + reason);
 
         Resignation saved = resignationRepository.save(resignation);
 
@@ -335,8 +485,9 @@ public class ResignationService {
     // HELPER — notify all HR/ADMIN users
 
     private void notifyAllHr(String message, Long triggeredByUserId, Long referenceId) {
-        userRepository.findByRole(Role.ADMIN)
-                .forEach(hrUser -> notificationService.createNotification(
+        List<User> hr = new java.util.ArrayList<>(userRepository.findByRole(Role.ADMIN));
+        hr.addAll(userRepository.findByRole(Role.SUPERADMIN));
+        hr.forEach(hrUser -> notificationService.createNotification(
                         hrUser.getId(),
                         message,
                         NOTIF_TYPE,
@@ -384,6 +535,7 @@ public class ResignationService {
                 .id(r.getId())
                 .employeeId(emp.getId())
                 .employeeName(emp.getFirstName() + " " + emp.getLastName())
+                .employeeCode(emp.getEmployeeCode())
                 .employeeDepartment(emp.getDepartment() != null
                         ? emp.getDepartment().getName() : null)
                 .employeePosition(emp.getPosition() != null

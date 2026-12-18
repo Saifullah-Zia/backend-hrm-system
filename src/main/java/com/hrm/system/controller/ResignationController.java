@@ -118,7 +118,7 @@ public class ResignationController {
             @PathVariable Long id,
             @RequestParam String reason) {
         accessGuard.requireOwnProfileOrPrivileged(resignationService.getById(id).getEmployeeId());
-        return ResponseEntity.ok(resignationService.withdrawResignation(id, reason));
+        return ResponseEntity.ok(resignationService.withdrawResignation(id, reason, accessGuard.isPrivileged()));
     }
 
 
