@@ -31,6 +31,7 @@ public class DatabaseSchemaMigration implements ApplicationRunner {
         normalizeUserEmails();
         reportDuplicateAccounts();
         createUniqueIndexes();
+        widenResignationTextColumns();
     }
 
     /**
@@ -171,6 +172,17 @@ public class DatabaseSchemaMigration implements ApplicationRunner {
             }
         } catch (Exception ex) {
             log.debug("audit_logs.performed_by_name backfill skipped: {}", ex.getMessage());
+        }
+    }
+
+    /** Resignation letters are often longer than 255 characters; older databases still cap them. */
+    private void widenResignationTextColumns() {
+        for (String column : new String[]{"reason", "hr_comments", "manager_comments"}) {
+            try {
+                jdbcTemplate.execute("ALTER TABLE resignations ALTER COLUMN " + column + " TYPE TEXT");
+            } catch (Exception ex) {
+                log.warn("Could not widen resignations.{}: {}", column, ex.getMessage());
+            }
         }
     }
 }

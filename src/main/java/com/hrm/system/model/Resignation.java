@@ -36,7 +36,7 @@ public class Resignation {
 
     private LocalDate noticePeriodEndDate;  // calculated from notice period
 
-    @Column(nullable = false)
+    @Column(nullable = false, columnDefinition = "TEXT")
     private String reason;                  // reason for leaving
 
     @Enumerated(EnumType.STRING)
@@ -47,8 +47,10 @@ public class Resignation {
     @Enumerated(EnumType.STRING)
     private ResignationType resignationType; // VOLUNTARY, INVOLUNTARY, RETIREMENT etc.
 
+    @Column(columnDefinition = "TEXT")
     private String hrComments;              // HR notes / remarks
 
+    @Column(columnDefinition = "TEXT")
     private String managerComments;         // manager notes
 
     private Boolean isNoticePeriodServed;   // did employee serve notice?
