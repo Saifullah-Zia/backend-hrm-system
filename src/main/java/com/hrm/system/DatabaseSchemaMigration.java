@@ -32,6 +32,30 @@ public class DatabaseSchemaMigration implements ApplicationRunner {
         reportDuplicateAccounts();
         createUniqueIndexes();
         widenResignationTextColumns();
+        createSummaryEmailLog();
+    }
+
+    /** One row per daily attendance summary email, so HR can see who got it and why one failed. */
+    private void createSummaryEmailLog() {
+        try {
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS daily_summary_email_log (
+                        id BIGSERIAL PRIMARY KEY,
+                        run_id VARCHAR(40) NOT NULL,
+                        run_trigger VARCHAR(20) NOT NULL,
+                        shift_date DATE,
+                        recipient VARCHAR(255) NOT NULL,
+                        sent_ok BOOLEAN NOT NULL,
+                        error TEXT,
+                        tries INT,
+                        sent_at TIMESTAMP NOT NULL
+                    )""");
+            jdbcTemplate.execute("CREATE INDEX IF NOT EXISTS idx_summary_email_log_run ON daily_summary_email_log (run_trigger, sent_at)");
+            // Keep about three months of history.
+            jdbcTemplate.update("DELETE FROM daily_summary_email_log WHERE sent_at < now() - interval '90 days'");
+        } catch (Exception ex) {
+            log.warn("Could not create daily_summary_email_log: {}", ex.getMessage());
+        }
     }
 
     /**

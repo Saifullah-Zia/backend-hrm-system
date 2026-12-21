@@ -16,7 +16,7 @@ import jakarta.servlet.http.HttpServletRequest;
 @Aspect
 @Component
 @RequiredArgsConstructor
-public class AuditAspect {
+public class fAuditAspect {
 
     private final AuditLogService auditLogService;
 

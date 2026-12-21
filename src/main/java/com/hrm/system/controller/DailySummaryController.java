@@ -63,6 +63,23 @@ public class DailySummaryController {
         return ResponseEntity.ok(Map.of("sentTo", user.getEmail()));
     }
 
+    /** Sends the report to every active Admin and Super Admin, exactly like the 9 AM email. */
+    @PostMapping("/api/attendance/daily-summary/send-all")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> sendAll(
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        rateLimiter.consume("summary-send-all", 5, Duration.ofHours(1));
+        java.util.List<String> to = summaryService.sendToAllNow(resolve(date));
+        return ResponseEntity.ok(Map.of("recipients", to));
+    }
+
+    /** Who got the last automatic and manual email, and why any failed. */
+    @GetMapping("/api/attendance/daily-summary/email-log")
+    @PreAuthorize("hasRole('SUPERADMIN') or hasRole('ADMIN')")
+    public ResponseEntity<Map<String, Object>> emailLog() {
+        return ResponseEntity.ok(summaryService.lastRuns());
+    }
+
     /** Defaults to yesterday's shift; future dates make no sense. */
     private static LocalDate resolve(LocalDate date) {
         LocalDate today = LocalDate.now(AppTimeZone.PKT);

@@ -14,7 +14,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class DailyAttendanceSummaryEmailTest {
 
     private final DailyAttendanceSummaryService service =
-            new DailyAttendanceSummaryService(null, null, null, null, null, null);
+            new DailyAttendanceSummaryService(null, null, null, null, null, null, null);
 
     private static Map<String, Object> person(String name, Object... extra) {
         Map<String, Object> m = new LinkedHashMap<>();

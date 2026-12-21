@@ -49,13 +49,21 @@ public class DailyAttendanceSummaryService {
     private final OfficeHoursService officeHoursService;
     private final NotificationService notificationService;
     private final EmailService emailService;
+    private final org.springframework.jdbc.core.JdbcTemplate jdbc;
+
+    /** Pause between emails: mail providers refuse bursts (Resend allows about 2 per second). */
+    private static final long GAP_BETWEEN_EMAILS_MS = 1500;
+    /** Waits before the 2nd and 3rd try when an email is refused. */
+    private static final long[] RETRY_WAITS_MS = {5_000, 20_000};
 
     public DailyAttendanceSummaryService(AttendanceRepository attendanceRepository,
                                          UserRepository userRepository,
                                          HolidayService holidayService,
                                          OfficeHoursService officeHoursService,
                                          NotificationService notificationService,
-                                         EmailService emailService) {
+                                         EmailService emailService,
+                                         org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
         this.attendanceRepository = attendanceRepository;
         this.userRepository = userRepository;
         this.holidayService = holidayService;
@@ -76,24 +84,135 @@ public class DailyAttendanceSummaryService {
                 log.info("No attendance summary for {}: {}", shiftDate, summary.get("dayNote"));
                 return;
             }
-            List<User> recipients = new ArrayList<>(userRepository.findByRole(Role.SUPERADMIN));
-            recipients.addAll(userRepository.findByRole(Role.ADMIN));
-            String subject = subject(summary);
-            String html = html(summary);
-            String note = notificationText(summary);
-            for (User user : recipients) {
-                if (!user.isEnabled()) continue;
-                notificationService.createNotification(user.getId(), note, NOTIFICATION_TYPE, null, null);
-                try {
-                    emailService.sendHtmlMessage(user.getEmail(), subject, html);
-                } catch (Exception e) {
-                    log.warn("Attendance summary email to user {} failed: {}", user.getId(), e.getMessage());
-                }
-            }
-            log.info("Attendance summary for {} sent to {} people", shiftDate, recipients.size());
+            sendToAll(summary, "AUTOMATIC", true);
         } catch (Exception e) {
             log.error("Attendance summary for {} failed: {}", shiftDate, e.getMessage(), e);
         }
+    }
+
+    /** The "Send to all admins now" button: exactly what the 9 AM job does, for any date. */
+    @Transactional
+    public List<String> sendToAllNow(LocalDate date) {
+        return sendToAll(build(date), "MANUAL", false);
+    }
+
+    /** Every active Admin and Super Admin, each email address once. */
+    private List<User> recipients() {
+        List<User> all = new ArrayList<>(userRepository.findByRole(Role.SUPERADMIN));
+        all.addAll(userRepository.findByRole(Role.ADMIN));
+        Map<String, User> byEmail = new LinkedHashMap<>();
+        for (User u : all) {
+            if (!u.isEnabled() || u.isDeactivated() || u.getEmail() == null || u.getEmail().isBlank()) continue;
+            byEmail.putIfAbsent(u.getEmail().trim().toLowerCase(), u);
+        }
+        return new ArrayList<>(byEmail.values());
+    }
+
+    private List<String> sendToAll(Map<String, Object> summary, String trigger, boolean notify) {
+        LocalDate shiftDate = (LocalDate) summary.get("date");
+        List<User> people = recipients();
+        String subject = subject(summary);
+        String html = html(summary);
+        if (notify) {
+            String note = notificationText(summary);
+            for (User user : people) {
+                try {
+                    notificationService.createNotification(user.getId(), note, NOTIFICATION_TYPE, null, null);
+                } catch (Exception e) {
+                    log.warn("Attendance summary notification for user {} failed: {}", user.getId(), e.getMessage());
+                }
+            }
+        }
+        List<String> emails = people.stream().map(u -> u.getEmail().trim()).toList();
+        String runId = java.util.UUID.randomUUID().toString();
+        Runnable send = () -> java.util.concurrent.CompletableFuture.runAsync(
+                () -> deliver(runId, trigger, shiftDate, emails, subject, html));
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { send.run(); }
+                    });
+        } else {
+            send.run();
+        }
+        return emails;
+    }
+
+    /** One email at a time, with a pause between them and up to 3 tries each. Every result is saved. */
+    private void deliver(String runId, String trigger, LocalDate shiftDate, List<String> emails, String subject, String html) {
+        int ok = 0;
+        for (int i = 0; i < emails.size(); i++) {
+            String to = emails.get(i);
+            if (i > 0) pause(GAP_BETWEEN_EMAILS_MS);
+            String error = null;
+            int attempts = 0;
+            for (; attempts <= RETRY_WAITS_MS.length; attempts++) {
+                if (attempts > 0) pause(RETRY_WAITS_MS[attempts - 1]);
+                try {
+                    emailService.sendHtmlMessage(to, subject, html);
+                    error = null;
+                    break;
+                } catch (Exception e) {
+                    error = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    log.warn("Attendance summary email to {} failed (try {}): {}", to, attempts + 1, error);
+                }
+            }
+            if (error == null) ok++;
+            record(runId, trigger, shiftDate, to, error, Math.min(attempts + 1, RETRY_WAITS_MS.length + 1));
+        }
+        log.info("Attendance summary for {} ({}): {} of {} emails sent", shiftDate, trigger, ok, emails.size());
+    }
+
+    private static void pause(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void record(String runId, String trigger, LocalDate shiftDate, String email, String error, int tries) {
+        try {
+            String shortError = error == null ? null : error.length() > 500 ? error.substring(0, 500) : error;
+            jdbc.update("INSERT INTO daily_summary_email_log (run_id, run_trigger, shift_date, recipient, sent_ok, error, tries, sent_at) "
+                            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    runId, trigger, shiftDate, email, error == null, shortError, tries, LocalDateTime.now(AppTimeZone.PKT));
+        } catch (Exception e) {
+            log.warn("Could not save attendance summary email result: {}", e.getMessage());
+        }
+    }
+
+    /** The newest automatic and manual send, with each recipient's result. */
+    public Map<String, Object> lastRuns() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        for (String trigger : new String[]{"AUTOMATIC", "MANUAL"}) {
+            try {
+                List<Map<String, Object>> rows = jdbc.queryForList("""
+                        SELECT recipient, sent_ok, error, tries, sent_at, shift_date FROM daily_summary_email_log
+                        WHERE run_id = (SELECT run_id FROM daily_summary_email_log WHERE run_trigger = ?
+                                        ORDER BY sent_at DESC LIMIT 1)
+                        ORDER BY sent_at
+                        """, trigger);
+                if (rows.isEmpty()) continue;
+                Map<String, Object> run = new LinkedHashMap<>();
+                run.put("sentAt", String.valueOf(rows.get(rows.size() - 1).get("sent_at")));
+                run.put("shiftDate", String.valueOf(rows.get(0).get("shift_date")));
+                List<Map<String, Object>> results = new ArrayList<>();
+                for (Map<String, Object> r : rows) {
+                    Map<String, Object> x = new LinkedHashMap<>();
+                    x.put("email", r.get("recipient"));
+                    x.put("ok", r.get("sent_ok"));
+                    x.put("error", r.get("error"));
+                    x.put("tries", r.get("tries"));
+                    results.add(x);
+                }
+                run.put("results", results);
+                out.put(trigger.toLowerCase(), run);
+            } catch (Exception e) {
+                log.warn("Could not read attendance summary email results: {}", e.getMessage());
+            }
+        }
+        return out;
     }
 
     /** Sends the report for one date to one person (the "Email it to me" button). */
