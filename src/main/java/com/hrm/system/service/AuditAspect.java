@@ -214,7 +214,7 @@ public class AuditAspect {
         }
     }
 
-    // ✅ REJECT — reject* (e.g. rejectLeave)
+    //  REJECT - reject* (e.g. rejectLeave)
     @AfterReturning(
             pointcut = "execution(* com.hrm.system.controller..*Controller*.reject*(..))" +
                     " && !execution(* com.hrm.system.controller.AuditLogController.*(..))",

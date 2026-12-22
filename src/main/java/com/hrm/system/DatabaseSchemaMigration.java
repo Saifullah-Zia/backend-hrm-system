@@ -33,6 +33,24 @@ public class DatabaseSchemaMigration implements ApplicationRunner {
         createUniqueIndexes();
         widenResignationTextColumns();
         createSummaryEmailLog();
+        createBonusAlertTable();
+    }
+
+    /** One row per employee per month once they have been told they lost the punctuality bonus. */
+    private void createBonusAlertTable() {
+        try {
+            jdbcTemplate.execute("""
+                    CREATE TABLE IF NOT EXISTS punctuality_bonus_alert (
+                        user_id BIGINT NOT NULL,
+                        month VARCHAR(7) NOT NULL,
+                        reason TEXT,
+                        shift_date DATE,
+                        sent_at TIMESTAMP NOT NULL,
+                        PRIMARY KEY (user_id, month)
+                    )""");
+        } catch (Exception ex) {
+            log.warn("Could not create punctuality_bonus_alert: {}", ex.getMessage());
+        }
     }
 
     /** One row per daily attendance summary email, so HR can see who got it and why one failed. */
