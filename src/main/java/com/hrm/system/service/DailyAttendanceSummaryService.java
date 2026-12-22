@@ -111,7 +111,7 @@ public class DailyAttendanceSummaryService {
     private List<String> sendToAll(Map<String, Object> summary, String trigger, boolean notify) {
         LocalDate shiftDate = (LocalDate) summary.get("date");
         List<User> people = recipients();
-        String subject = subject(summary);
+        String subject = "AUTOMATIC".equals(trigger) ? "Morning report: " + subject(summary) : subject(summary);
         String html = html(summary);
         if (notify) {
             String note = notificationText(summary);
