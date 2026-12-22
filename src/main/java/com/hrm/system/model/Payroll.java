@@ -82,6 +82,26 @@ public class Payroll {
     @Column(name = "deduction_note", length = 500)
     private String deductionNote;
 
+    // Late minutes after the grace period for the month. Null = payroll made under the old
+    // "free lates, then a fixed amount per late" rule.
+    @Column(name = "late_minutes")
+    private Integer lateMinutes;
+
+    // The latest check-in of the month, in minutes after shift start
+    @Column(name = "latest_late_minutes")
+    private Integer latestLateMinutes;
+
+    // Length of one shift in minutes; per-minute rate = daily rate / shift minutes
+    @Column(name = "shift_minutes")
+    private Integer shiftMinutes;
+
+    // Worked out by the system from the payroll policy; HR's own bonuses stay in totalBonuses
+    @Column(name = "punctuality_bonus")
+    private Double punctualityBonus;
+
+    @Column(name = "punctuality_note", length = 255)
+    private String punctualityNote;
+
     @Column(name = "gross_salary")
     private Double grossSalary = 0.0;
 

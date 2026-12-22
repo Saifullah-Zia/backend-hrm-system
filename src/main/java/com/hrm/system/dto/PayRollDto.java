@@ -35,6 +35,12 @@ public class PayRollDto {
     private Double totalBonuses;
     private Double totalDeductions;
     private Double lateDeduction;
+    private Integer lateMinutes;          // minutes after the grace period, whole month (null = old rule)
+    private Integer latestLateMinutes;    // latest check-in, minutes after shift start
+    private Double lateMinuteRate;        // daily rate / shift minutes
+    private Integer graceMinutes;
+    private Double punctualityBonus;
+    private String punctualityNote;
     private Double fbrTaxDeduction;
     private Double unpaidLeaveDeduction;
     private Double absentDeduction;

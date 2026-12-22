@@ -36,6 +36,14 @@ public class PayrollPolicy {
     @Column(name = "income_tax_rule", columnDefinition = "TEXT")
     private String incomeTaxRule;
 
+    // Paid when the month has no absence, no leave and no check-in later than the limit below
+    @Column(name = "punctuality_bonus_amount")
+    private Double punctualityBonusAmount;
+
+    // Minutes after shift start: a check-in later than this cancels the punctuality bonus
+    @Column(name = "bonus_late_limit_minutes")
+    private Integer bonusLateLimitMinutes;
+
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 

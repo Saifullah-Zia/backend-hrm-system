@@ -71,8 +71,8 @@ public class PayslipService {
         int lateDays = payroll.getLateDays() != null ? payroll.getLateDays() : 0;
         BigDecimal grossSalaryBd = payroll.getGrossSalary() != null ? BigDecimal.valueOf(payroll.getGrossSalary()) : BigDecimal.ZERO;
 
-        BigDecimal lateDedBd = payrollCalculationService != null 
-            ? payrollCalculationService.applyLatePolicy(lateDays, dailySalaryBd) 
+        BigDecimal lateDedBd = payrollCalculationService != null
+            ? payrollCalculationService.lateDeduction(payroll)
             : BigDecimal.ZERO;
 
         Double taxDed = null;
@@ -113,6 +113,8 @@ public class PayslipService {
         payslipData.put("totalBonuses", payroll.getTotalBonuses());
         payslipData.put("holidayDays", payroll.getHolidayDays());
         payslipData.put("lateDeduction", lateDedBd.doubleValue());
+        payslipData.put("lateMinutes", payroll.getLateMinutes());
+        payslipData.put("punctualityBonus", payroll.getPunctualityBonus() != null ? payroll.getPunctualityBonus() : 0.0);
         payslipData.put("absentDeduction", payrollCalculationService == null ? 0.0 : payrollCalculationService
                 .applyAbsentPolicy(payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0, dailySalaryBd).doubleValue());
         payslipData.put("unpaidLeaveDeduction", payrollCalculationService == null ? 0.0 : payrollCalculationService
@@ -129,6 +131,13 @@ public class PayslipService {
         payslipData.put("items", items);
 
         return payslipData;
+    }
+
+    /** "Late Deduction (47 min):" for per-minute payrolls, "Late Deduction:" for older ones. */
+    private static String lateLabel(Map<String, Object> data) {
+        return data.get("lateMinutes") instanceof Number n
+                ? "Late Deduction (" + n.intValue() + " min):"
+                : "Late Deduction:";
     }
 
     private static String esc(Object value) {
@@ -212,7 +221,8 @@ public class PayslipService {
         html.append("<p><span class=\"label\">Daily Salary:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "dailySalary"))).append("</span></p>\n");
         html.append("<p><span class=\"label\">Total Allowances:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "totalAllowances"))).append("</span></p>\n");
         html.append("<p><span class=\"label\">Total Bonuses:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "totalBonuses"))).append("</span></p>\n");
-        html.append("<p><span class=\"label\">Late Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", data.get("lateDeduction") != null ? data.get("lateDeduction") : 0.0)).append("</span></p>\n");
+        if (money(data, "punctualityBonus") > 0) html.append("<p><span class=\"label\">Punctuality Bonus:</span><span class=\"value\">PKR ").append(String.format("%.2f", money(data, "punctualityBonus"))).append("</span></p>\n");
+        html.append("<p><span class=\"label\">").append(esc(lateLabel(data))).append("</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", data.get("lateDeduction") != null ? data.get("lateDeduction") : 0.0)).append("</span></p>\n");
         if (money(data, "absentDeduction") > 0) html.append("<p><span class=\"label\">Absent Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", money(data, "absentDeduction"))).append("</span></p>\n");
         if (money(data, "unpaidLeaveDeduction") > 0) html.append("<p><span class=\"label\">Unpaid Leave Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", money(data, "unpaidLeaveDeduction"))).append("</span></p>\n");
         if (money(data, "manualDeduction") > 0) html.append("<p><span class=\"label\">Other Deduction:</span><span class=\"value\" style=\"color:#dc2626;\">- PKR ").append(String.format("%.2f", money(data, "manualDeduction"))).append("</span></p>\n");
@@ -342,7 +352,12 @@ public class PayslipService {
             salaryTable.addCell(createCell("Total Bonuses:", boldFont));
             salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "totalBonuses")), font));
 
-            salaryTable.addCell(createCell("Late Deduction:", font));
+            if (money(data, "punctualityBonus") > 0) {
+                salaryTable.addCell(createCell("Punctuality Bonus:", boldFont));
+                salaryTable.addCell(createCell("PKR " + String.format("%.2f", money(data, "punctualityBonus")), font));
+            }
+
+            salaryTable.addCell(createCell(lateLabel(data), font));
             Cell lateCell = createCell("- PKR " + String.format("%.2f", data.get("lateDeduction") != null ? data.get("lateDeduction") : 0.0), font);
             lateCell.setFontColor(ColorConstants.RED);
             salaryTable.addCell(lateCell);

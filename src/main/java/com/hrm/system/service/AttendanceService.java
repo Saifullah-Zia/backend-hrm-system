@@ -728,6 +728,21 @@ public class AttendanceService {
         int unpaidLeaveDays = (int) attendances.stream().filter(a -> "UNPAID_LEAVE".equals(a.getStatus())).count();
         int absentDays = (int) attendances.stream().filter(a -> "ABSENT".equals(a.getStatus())).count();
 
+        // Late minutes: only the minutes after shift start + grace are charged (6:00 PM start,
+        // 15 min grace, check-in 6:20 PM = 5 minutes). The latest check-in of the month, in
+        // minutes after shift start, decides the punctuality bonus.
+        int graceMinutes = officeHoursService.get().getGraceMinutes();
+        int lateMinutes = 0;
+        int latestLateMinutes = 0;
+        for (Attendance a : attendances) {
+            if (!"LATE".equals(a.getStatus()) || a.getCheckIn() == null) continue;
+            LocalDateTime shiftStart = officeHoursService.shiftFor(a.getDate()).start();
+            long afterStart = java.time.Duration.between(shiftStart, a.getCheckIn()).toMinutes();
+            if (afterStart <= 0) continue;
+            lateMinutes += (int) Math.max(0, afterStart - graceMinutes);
+            latestLateMinutes = (int) Math.max(latestLateMinutes, afterStart);
+        }
+
         // Calculate working days (excluding weekends and holidays). Working days
         // before the joining date are unpaid, so they are counted as absent.
         // Weekday holidays are paid and counted separately, unless the employee
@@ -776,6 +791,8 @@ public class AttendanceService {
         summary.setAbsentDays(absentDays);
         summary.setWorkingDays(workingDays);
         summary.setHolidayDays(holidayDays);
+        summary.setLateMinutes(lateMinutes);
+        summary.setLatestLateMinutes(latestLateMinutes);
 
         AttendanceSummary saved = attendanceSummaryRepository.save(summary);
         return mapToAttendanceSummaryDto(saved);

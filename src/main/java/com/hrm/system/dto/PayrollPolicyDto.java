@@ -15,6 +15,8 @@ public class PayrollPolicyDto {
     private String unpaidLeaveDeductionRule;
     private String absentDeductionRule;
     private String incomeTaxRule;
+    private Double punctualityBonusAmount;
+    private Integer bonusLateLimitMinutes;
     private Boolean isActive;
     private String description;
     private LocalDateTime createdAt;

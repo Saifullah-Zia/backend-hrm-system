@@ -111,6 +111,7 @@ public class PayRollService {
         payroll.setUnpaidLeaveDays(attendanceSummary.getUnpaidLeaveDays());
         payroll.setAbsentDays(attendanceSummary.getAbsentDays());
         payroll.setHolidayDays(attendanceSummary.getHolidayDays() != null ? attendanceSummary.getHolidayDays() : 0);
+        payrollGenerationHelper.applyLateFields(payroll, attendanceSummary);
         payroll.setTotalAllowances(0.0);
         payroll.setTotalBonuses(0.0);
         payroll.setManualDeduction(0.0);
@@ -311,6 +312,7 @@ public class PayRollService {
         payroll.setUnpaidLeaveDays(attendanceSummary.getUnpaidLeaveDays());
         payroll.setAbsentDays(attendanceSummary.getAbsentDays());
         payroll.setHolidayDays(attendanceSummary.getHolidayDays() != null ? attendanceSummary.getHolidayDays() : 0);
+        payrollGenerationHelper.applyLateFields(payroll, attendanceSummary);
         payroll.setStatus(PayrollStatus.DRAFT);
 
         // Bonuses, allowances, manual deduction and any FBR tax override set by HR are kept
@@ -346,6 +348,15 @@ public class PayRollService {
             payroll.setBasicSalary(basic.doubleValue());
             payroll.setDailySalary(payrollCalculationService.calculateDailySalaryForMonth(
                     basic, period.getMonth(), period.getYear()).doubleValue());
+            // Made before late minutes existed: read them from attendance (day counts HR set are kept)
+            if (payroll.getLateMinutes() == null) {
+                attendanceService.generateAttendanceSummary(payroll.getUser().getId(), period.getId());
+                AttendanceSummary summary = attendanceSummaryRepository
+                        .findByEmployeeIdAndPayrollPeriodId(payroll.getUser().getId(), period.getId()).orElse(null);
+                payroll.setLateMinutes(summary != null && summary.getLateMinutes() != null ? summary.getLateMinutes() : 0);
+                payroll.setLatestLateMinutes(summary != null && summary.getLatestLateMinutes() != null ? summary.getLatestLateMinutes() : 0);
+            }
+            payroll.setShiftMinutes(payrollGenerationHelper.currentShiftMinutes());
             BigDecimal tax = payrollCalculationService.recalculateTotals(payroll);
             Payroll saved = payrollRepository.save(payroll);
             payrollGenerationHelper.syncIncomeTaxItem(saved, tax);
@@ -359,7 +370,7 @@ public class PayRollService {
                     payroll.getUser().getName(), oldTax, tax.doubleValue(), oldNet, saved.getNetSalary());
             changes.add(line);
             auditLogService.log("Payroll", saved.getId(), AuditAction.UPDATE,
-                    "Payroll recalculated with tax on fixed basic salary. " + line,
+                    "Payroll recalculated with current rules (tax on basic salary, late per minute, punctuality bonus). " + line,
                     performedBy != null ? performedBy : payroll.getGeneratedBy());
         }
 
@@ -541,7 +552,7 @@ public class PayRollService {
                 || dto.getFbrTaxOverride() != null || Boolean.TRUE.equals(dto.getUseAutoFbrTax())
                 || dto.getPresentDays() != null || dto.getAbsentDays() != null
                 || dto.getUnpaidLeaveDays() != null || dto.getLateDays() != null
-                || dto.getPaidLeaveDays() != null;
+                || dto.getPaidLeaveDays() != null || dto.getLateMinutes() != null;
 
         if (editsAmounts && payroll.getStatus() != PayrollStatus.DRAFT) {
             throw new IllegalStateException("Only DRAFT payrolls can be edited. This payroll is " + payroll.getStatus() + ".");
@@ -580,6 +591,15 @@ public class PayRollService {
         if (dto.getUnpaidLeaveDays() != null) { trackChange(changes, "unpaid leave days", payroll.getUnpaidLeaveDays(), dto.getUnpaidLeaveDays()); payroll.setUnpaidLeaveDays(requireDays(dto.getUnpaidLeaveDays(), "Unpaid leave days")); }
         if (dto.getPaidLeaveDays() != null)   { trackChange(changes, "paid leave days", payroll.getPaidLeaveDays(), dto.getPaidLeaveDays());   payroll.setPaidLeaveDays(requireDays(dto.getPaidLeaveDays(), "Paid leave days")); }
         if (dto.getLateDays() != null)        { trackChange(changes, "late days", payroll.getLateDays(), dto.getLateDays());                   payroll.setLateDays(requireDays(dto.getLateDays(), "Late days")); }
+        if (dto.getLateMinutes() != null) {
+            if (dto.getLateMinutes() < 0 || dto.getLateMinutes() > 50_000) {
+                throw new IllegalArgumentException("Late minutes must be between 0 and 50,000.");
+            }
+            if (payroll.getShiftMinutes() == null) payroll.setShiftMinutes(payrollGenerationHelper.currentShiftMinutes());
+            if (payroll.getLatestLateMinutes() == null) payroll.setLatestLateMinutes(0);
+            trackChange(changes, "late minutes", payroll.getLateMinutes(), dto.getLateMinutes());
+            payroll.setLateMinutes(dto.getLateMinutes());
+        }
 
         int workingDays = payroll.getWorkingDays() != null ? payroll.getWorkingDays() : 0;
         int deductedDays = (payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0)
@@ -753,7 +773,7 @@ public class PayRollService {
         int absentDays = payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0;
         BigDecimal basicSalaryBd = payroll.getBasicSalary() != null ? BigDecimal.valueOf(payroll.getBasicSalary()) : BigDecimal.ZERO;
 
-        BigDecimal lateDedBd = payrollCalculationService.applyLatePolicy(lateDays, dailySalaryBd);
+        BigDecimal lateDedBd = payrollCalculationService.lateDeduction(payroll);
         BigDecimal unpaidDedBd = payrollCalculationService.applyUnpaidLeavePolicy(unpaidLeave, dailySalaryBd);
         BigDecimal absentDedBd = payrollCalculationService.applyAbsentPolicy(absentDays, dailySalaryBd);
         // FBR tax is calculated on the basic salary
@@ -773,6 +793,12 @@ public class PayRollService {
         }
 
         dto.setLateDeduction(lateDedBd.doubleValue());
+        dto.setLateMinutes(payroll.getLateMinutes());
+        dto.setLatestLateMinutes(payroll.getLatestLateMinutes());
+        dto.setLateMinuteRate(payroll.getLateMinutes() != null
+                ? payrollCalculationService.lateMinuteRate(payroll).setScale(2, java.math.RoundingMode.HALF_UP).doubleValue() : null);
+        dto.setPunctualityBonus(payroll.getPunctualityBonus());
+        dto.setPunctualityNote(payroll.getPunctualityNote());
         dto.setFbrTaxDeduction(taxDed);
         dto.setAutoFbrTax(autoTaxBd.doubleValue());
         dto.setFbrTaxOverride(payroll.getFbrTaxOverride());
@@ -783,6 +809,7 @@ public class PayRollService {
         boolean outdated = false;
         if (payroll.getStatus() == PayrollStatus.DRAFT) {
             if (payroll.getFbrTaxOverride() == null && Math.abs(taxDed - autoTaxBd.doubleValue()) >= 0.01) outdated = true;
+            if (payroll.getLateMinutes() == null) outdated = true;
             if (payroll.getPayrollPeriod() != null && basicSalaryBd.signum() > 0) {
                 double rule = payrollCalculationService.calculateDailySalaryForMonth(basicSalaryBd,
                         payroll.getPayrollPeriod().getMonth(), payroll.getPayrollPeriod().getYear()).doubleValue();

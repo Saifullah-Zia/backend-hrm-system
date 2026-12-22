@@ -101,25 +101,102 @@ public class PayrollCalculationService {
      */
     public BigDecimal recalculateTotals(Payroll payroll) {
         BigDecimal basic = toBd(payroll.getBasicSalary());
-        BigDecimal gross = calculateGrossSalary(basic, toBd(payroll.getTotalAllowances()), toBd(payroll.getTotalBonuses()));
+        applyPunctualityBonus(payroll);
+        BigDecimal gross = calculateGrossSalary(basic, toBd(payroll.getTotalAllowances()),
+                toBd(payroll.getTotalBonuses()).add(toBd(payroll.getPunctualityBonus())));
 
         BigDecimal incomeTax = payroll.getFbrTaxOverride() != null
                 ? toBd(payroll.getFbrTaxOverride()).max(BigDecimal.ZERO).setScale(2, RoundingMode.HALF_UP)
                 : calculateIncomeTax(basic);
 
-        BigDecimal deductions = calculateDeductions(
-                payroll.getUnpaidLeaveDays() != null ? payroll.getUnpaidLeaveDays() : 0,
-                payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0,
-                payroll.getLateDays() != null ? payroll.getLateDays() : 0,
-                toBd(payroll.getDailySalary()),
-                toBd(payroll.getManualDeduction()),
-                incomeTax);
+        BigDecimal daily = toBd(payroll.getDailySalary());
+        BigDecimal manual = toBd(payroll.getManualDeduction()).max(BigDecimal.ZERO);
+        BigDecimal deductions = applyUnpaidLeavePolicy(payroll.getUnpaidLeaveDays() != null ? payroll.getUnpaidLeaveDays() : 0, daily)
+                .add(applyAbsentPolicy(payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0, daily))
+                .add(lateDeduction(payroll))
+                .add(manual)
+                .add(incomeTax.max(BigDecimal.ZERO))
+                .setScale(2, RoundingMode.HALF_UP);
         BigDecimal net = calculateNetSalary(gross, deductions).max(BigDecimal.ZERO);
 
         payroll.setGrossSalary(gross.doubleValue());
         payroll.setTotalDeductions(deductions.doubleValue());
         payroll.setNetSalary(net.doubleValue());
         return incomeTax;
+    }
+
+    // ── Late minutes and punctuality bonus ──────────────────────────────────
+
+    /** Used when no payroll policy sets a limit: a check-in after 6:30 PM for a 6:00 PM start. */
+    public static final int DEFAULT_BONUS_LATE_LIMIT_MINUTES = 30;
+
+    /** Daily rate / minutes in one shift (2,000 a day, 9-hour shift = 3.70 a minute). */
+    public BigDecimal lateMinuteRate(Payroll payroll) {
+        int shift = payroll.getShiftMinutes() != null && payroll.getShiftMinutes() > 0 ? payroll.getShiftMinutes() : 0;
+        if (shift == 0) return BigDecimal.ZERO;
+        return toBd(payroll.getDailySalary()).divide(BigDecimal.valueOf(shift), 6, RoundingMode.HALF_UP);
+    }
+
+    /**
+     * Late deduction of a payroll. New payrolls: late minutes after the grace period times the
+     * per-minute rate. Payrolls made before (no late minutes saved): the old per-late rule.
+     */
+    public BigDecimal lateDeduction(Payroll payroll) {
+        if (payroll.getLateMinutes() == null) {
+            return applyLatePolicy(payroll.getLateDays() != null ? payroll.getLateDays() : 0, toBd(payroll.getDailySalary()));
+        }
+        return lateMinuteRate(payroll).multiply(BigDecimal.valueOf(Math.max(0, payroll.getLateMinutes())))
+                .setScale(2, RoundingMode.HALF_UP);
+    }
+
+    /** The punctuality bonus settings of the active policy: amount (0 = off) and late limit. */
+    public BigDecimal punctualityBonusAmount() {
+        return payrollPolicyRepository.findByIsActiveTrue()
+                .map(p -> p.getPunctualityBonusAmount())
+                .filter(a -> a != null && a > 0)
+                .map(a -> BigDecimal.valueOf(a).setScale(2, RoundingMode.HALF_UP))
+                .orElse(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+    }
+
+    public int bonusLateLimitMinutes() {
+        return payrollPolicyRepository.findByIsActiveTrue()
+                .map(p -> p.getBonusLateLimitMinutes())
+                .filter(m -> m != null && m >= 0)
+                .orElse(DEFAULT_BONUS_LATE_LIMIT_MINUTES);
+    }
+
+    /**
+     * Punctuality bonus: paid when the month has no absent day, no leave of any kind, and no
+     * check-in later than the limit after shift start. Payrolls under the old rule get none.
+     */
+    public void applyPunctualityBonus(Payroll payroll) {
+        if (payroll.getLateMinutes() == null) {
+            payroll.setPunctualityBonus(null);
+            payroll.setPunctualityNote(null);
+            return;
+        }
+        BigDecimal amount = punctualityBonusAmount();
+        if (amount.signum() == 0) {
+            payroll.setPunctualityBonus(0.0);
+            payroll.setPunctualityNote("Punctuality bonus is not set in the payroll policy");
+            return;
+        }
+        int limit = bonusLateLimitMinutes();
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        int absent = payroll.getAbsentDays() != null ? payroll.getAbsentDays() : 0;
+        int leave = (payroll.getPaidLeaveDays() != null ? payroll.getPaidLeaveDays() : 0)
+                + (payroll.getUnpaidLeaveDays() != null ? payroll.getUnpaidLeaveDays() : 0);
+        int latest = payroll.getLatestLateMinutes() != null ? payroll.getLatestLateMinutes() : 0;
+        if (absent > 0) reasons.add(absent + (absent == 1 ? " absent day" : " absent days"));
+        if (leave > 0) reasons.add(leave + (leave == 1 ? " leave day" : " leave days"));
+        if (latest > limit) reasons.add("came " + latest + " min after shift start (limit " + limit + " min)");
+        if (reasons.isEmpty()) {
+            payroll.setPunctualityBonus(amount.doubleValue());
+            payroll.setPunctualityNote("Eligible: no absence, no leave, never later than " + limit + " min");
+        } else {
+            payroll.setPunctualityBonus(0.0);
+            payroll.setPunctualityNote("Not eligible: " + String.join(", ", reasons));
+        }
     }
 
     private static BigDecimal toBd(Double value) {

@@ -58,6 +58,14 @@ public class AttendanceSummary {
     @Column(name = "holiday_days")
     private Integer holidayDays = 0;
 
+    // Minutes late after the grace period, added up for the month (charged per minute)
+    @Column(name = "late_minutes")
+    private Integer lateMinutes = 0;
+
+    // The latest check-in of the month, in minutes after shift start (punctuality bonus check)
+    @Column(name = "latest_late_minutes")
+    private Integer latestLateMinutes = 0;
+
     @CreatedDate
     @Column(name = "created_at", updatable = false)
     private LocalDateTime createdAt;

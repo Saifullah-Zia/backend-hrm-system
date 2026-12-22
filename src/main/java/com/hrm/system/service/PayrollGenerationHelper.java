@@ -34,6 +34,23 @@ public class PayrollGenerationHelper {
     private PayrollRepository payrollRepository;
 
     @Autowired
+    private OfficeHoursService officeHoursService;
+
+    /** Copies the month's late minutes onto the payroll and saves the shift length for the per-minute rate. */
+    public void applyLateFields(Payroll payroll, AttendanceSummary summary) {
+        payroll.setLateMinutes(summary.getLateMinutes() != null ? summary.getLateMinutes() : 0);
+        payroll.setLatestLateMinutes(summary.getLatestLateMinutes() != null ? summary.getLatestLateMinutes() : 0);
+        payroll.setShiftMinutes(currentShiftMinutes());
+    }
+
+    /** Minutes in one shift under the current office hours (6 PM to 3 AM = 540). */
+    public int currentShiftMinutes() {
+        OfficeHoursService.Shift shift = officeHoursService.shiftFor(java.time.LocalDate.now(com.hrm.system.config.AppTimeZone.PKT));
+        long minutes = java.time.Duration.between(shift.start(), shift.end()).toMinutes();
+        return minutes > 0 ? (int) minutes : 480;
+    }
+
+    @Autowired
     private UserRepository userRepository;
 
     @Autowired
@@ -138,6 +155,7 @@ public class PayrollGenerationHelper {
         payroll.setUnpaidLeaveDays(unpaidLeave);
         payroll.setAbsentDays(absentDays);
         payroll.setHolidayDays(attendanceSummary.getHolidayDays() != null ? attendanceSummary.getHolidayDays() : 0);
+        applyLateFields(payroll, attendanceSummary);
         payroll.setTotalAllowances(0.0);
         payroll.setTotalBonuses(0.0);
         payroll.setManualDeduction(0.0);

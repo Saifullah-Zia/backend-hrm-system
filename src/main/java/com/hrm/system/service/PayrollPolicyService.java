@@ -67,6 +67,7 @@ public class PayrollPolicyService {
         policy.setUnpaidLeaveDeductionRule(dto.getUnpaidLeaveDeductionRule());
         policy.setAbsentDeductionRule(dto.getAbsentDeductionRule());
         policy.setIncomeTaxRule(dto.getIncomeTaxRule());
+        applyPunctuality(policy, dto);
         policy.setIsActive(true);
         policy.setDescription(dto.getDescription());
 
@@ -91,6 +92,7 @@ public class PayrollPolicyService {
         policy.setUnpaidLeaveDeductionRule(dto.getUnpaidLeaveDeductionRule());
         policy.setAbsentDeductionRule(dto.getAbsentDeductionRule());
         policy.setIncomeTaxRule(dto.getIncomeTaxRule());
+        applyPunctuality(policy, dto);
         policy.setIsActive(dto.getIsActive());
         policy.setDescription(dto.getDescription());
 
@@ -131,8 +133,23 @@ public class PayrollPolicyService {
                 .collect(Collectors.toList());
     }
 
+    private static void applyPunctuality(PayrollPolicy policy, PayrollPolicyDto dto) {
+        Double amount = dto.getPunctualityBonusAmount();
+        if (amount != null && (amount < 0 || amount > 10_000_000)) {
+            throw new IllegalArgumentException("Punctuality bonus must be between 0 and 10,000,000");
+        }
+        Integer limit = dto.getBonusLateLimitMinutes();
+        if (limit != null && (limit < 0 || limit > 600)) {
+            throw new IllegalArgumentException("Bonus late limit must be between 0 and 600 minutes");
+        }
+        policy.setPunctualityBonusAmount(amount);
+        policy.setBonusLateLimitMinutes(limit);
+    }
+
     private PayrollPolicyDto mapToDto(PayrollPolicy policy) {
         PayrollPolicyDto dto = new PayrollPolicyDto();
+        dto.setPunctualityBonusAmount(policy.getPunctualityBonusAmount());
+        dto.setBonusLateLimitMinutes(policy.getBonusLateLimitMinutes());
         dto.setId(policy.getId());
         dto.setLateDeductionRule(policy.getLateDeductionRule());
         dto.setUnpaidLeaveDeductionRule(policy.getUnpaidLeaveDeductionRule());
