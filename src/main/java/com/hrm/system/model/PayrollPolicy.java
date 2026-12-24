@@ -44,6 +44,10 @@ public class PayrollPolicy {
     @Column(name = "bonus_late_limit_minutes")
     private Integer bonusLateLimitMinutes;
 
+    // Lates after the grace period allowed in a month before the bonus is lost (null = 1)
+    @Column(name = "bonus_allowed_lates")
+    private Integer bonusAllowedLates;
+
     @Column(name = "is_active", nullable = false)
     private Boolean isActive = true;
 

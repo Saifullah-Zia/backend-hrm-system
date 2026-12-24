@@ -17,6 +17,7 @@ public class PayrollPolicyDto {
     private String incomeTaxRule;
     private Double punctualityBonusAmount;
     private Integer bonusLateLimitMinutes;
+    private Integer bonusAllowedLates;
     private Boolean isActive;
     private String description;
     private LocalDateTime createdAt;

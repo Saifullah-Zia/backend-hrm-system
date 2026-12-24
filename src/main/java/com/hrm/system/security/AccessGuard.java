@@ -16,6 +16,7 @@ public class AccessGuard {
         this.employeeProfileRepository = employeeProfileRepository;
     }
 
+
     public Long currentUserId() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
         if (auth != null && auth.getPrincipal() instanceof CustomUserDetails details) {

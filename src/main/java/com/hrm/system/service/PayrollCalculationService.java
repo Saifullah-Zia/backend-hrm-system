@@ -158,6 +158,16 @@ public class PayrollCalculationService {
                 .orElse(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
     }
 
+    /** Used when the policy does not say: one late after the grace period is allowed each month. */
+    public static final int DEFAULT_BONUS_ALLOWED_LATES = 1;
+
+    public int bonusAllowedLates() {
+        return payrollPolicyRepository.findByIsActiveTrue()
+                .map(p -> p.getBonusAllowedLates())
+                .filter(n -> n != null && n >= 0)
+                .orElse(DEFAULT_BONUS_ALLOWED_LATES);
+    }
+
     public int bonusLateLimitMinutes() {
         return payrollPolicyRepository.findByIsActiveTrue()
                 .map(p -> p.getBonusLateLimitMinutes())
@@ -166,8 +176,9 @@ public class PayrollCalculationService {
     }
 
     /**
-     * Punctuality bonus: paid when the month has no absent day, no leave of any kind, and no
-     * check-in later than the limit after shift start. Payrolls under the old rule get none.
+     * Punctuality bonus: paid when the month has no absent day, no leave of any kind, no more lates
+     * after the grace period than the policy allows, and no check-in later than the limit after shift
+     * start (that one ends it even as the first late). Payrolls under the old rule get none.
      */
     public void applyPunctualityBonus(Payroll payroll) {
         if (payroll.getLateMinutes() == null) {
@@ -187,12 +198,15 @@ public class PayrollCalculationService {
         int leave = (payroll.getPaidLeaveDays() != null ? payroll.getPaidLeaveDays() : 0)
                 + (payroll.getUnpaidLeaveDays() != null ? payroll.getUnpaidLeaveDays() : 0);
         int latest = payroll.getLatestLateMinutes() != null ? payroll.getLatestLateMinutes() : 0;
+        int lates = payroll.getLateDays() != null ? payroll.getLateDays() : 0;
+        int allowed = bonusAllowedLates();
         if (absent > 0) reasons.add(absent + (absent == 1 ? " absent day" : " absent days"));
         if (leave > 0) reasons.add(leave + (leave == 1 ? " leave day" : " leave days"));
+        if (lates > allowed) reasons.add(lates + " late days after grace (" + allowed + " allowed)");
         if (latest > limit) reasons.add("came " + latest + " min after shift start (limit " + limit + " min)");
         if (reasons.isEmpty()) {
             payroll.setPunctualityBonus(amount.doubleValue());
-            payroll.setPunctualityNote("Eligible: no absence, no leave, never later than " + limit + " min");
+            payroll.setPunctualityNote("Eligible: no absence, no leave, " + lates + " of " + allowed + " allowed late" + (allowed == 1 ? "" : "s") + " used, never later than " + limit + " min");
         } else {
             payroll.setPunctualityBonus(0.0);
             payroll.setPunctualityNote("Not eligible: " + String.join(", ", reasons));

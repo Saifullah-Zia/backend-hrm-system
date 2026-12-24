@@ -29,7 +29,8 @@ import java.util.concurrent.CompletableFuture;
 /**
  * Tells an employee straight away, by email and in-app notification, when something in their
  * attendance means they will not get this month's punctuality bonus: a check-in later than the
- * policy limit after shift start, an absent day, or a leave day. Sent once per employee per month.
+ * policy limit after shift start, more lates after the grace period than the policy allows, an absent
+ * day, or a leave day. Sent once per employee per month.
  */
 @Service
 public class PunctualityBonusAlertService {
@@ -176,7 +177,16 @@ public class PunctualityBonusAlertService {
                 LocalDateTime start = officeHoursService.shiftFor(a.getDate()).start();
                 long after = java.time.Duration.between(start, a.getCheckIn()).toMinutes();
                 int limit = payrollCalculationService.bonusLateLimitMinutes();
-                if (after <= limit) return null;
+                if (after <= limit) {
+                    int allowed = payrollCalculationService.bonusAllowedLates();
+                    YearMonth month = YearMonth.from(a.getDate());
+                    long lateSoFar = attendanceRepository.findByUserIdAndDateBetween(a.getUser().getId(), month.atDay(1), a.getDate())
+                            .stream().filter(x -> "LATE".equals(x.getStatus())).count();
+                    if (lateSoFar <= allowed) return null;
+                    return "You checked in at " + a.getCheckIn().format(TIME) + " on " + day + ", after the grace period. "
+                            + "This is your " + ordinal(lateSoFar) + " late this month and only " + allowed
+                            + (allowed == 1 ? " is" : " are") + " allowed.";
+                }
                 return "You checked in at " + a.getCheckIn().format(TIME) + " on " + day + ", "
                         + after + " minutes after the " + start.format(TIME) + " shift start. "
                         + "A check-in after " + start.plusMinutes(limit).format(TIME) + " ends the bonus for the month.";
@@ -186,10 +196,24 @@ public class PunctualityBonusAlertService {
         }
     }
 
+    private static String ordinal(long n) {
+        long mod100 = n % 100;
+        String suffix = (mod100 >= 11 && mod100 <= 13) ? "th" : switch ((int) (n % 10)) {
+            case 1 -> "st";
+            case 2 -> "nd";
+            case 3 -> "rd";
+            default -> "th";
+        };
+        return n + suffix;
+    }
+
     private String html(User user, String monthName, String reason, BigDecimal amount, YearMonth month) {
         LocalTime start = LocalTime.parse(officeHoursService.get().getWorkdayStart());
         String cutoff = start.plusMinutes(payrollCalculationService.bonusLateLimitMinutes()).format(TIME);
         String name = user.getName() != null ? HtmlUtils.htmlEscape(user.getName()) : "there";
+        int allowed = payrollCalculationService.bonusAllowedLates();
+        String lateRule = allowed == 0 ? "No late check-in after the grace period"
+                : "No more than " + allowed + (allowed == 1 ? " late check-in" : " late check-ins") + " after the grace period";
         String next = month.plusMonths(1).atDay(1).format(DateTimeFormatter.ofPattern("d MMMM", Locale.ENGLISH));
         return """
                 <div style="font-family:Arial,Helvetica,sans-serif;max-width:560px;margin:0 auto;color:#1f2937">
@@ -208,6 +232,7 @@ public class PunctualityBonusAlertService {
                     <ul style="margin:0 0 18px;padding-left:20px;line-height:1.6">
                       <li>No absent days in the month</li>
                       <li>No leave of any kind in the month</li>
+                      <li>%s</li>
                       <li>Never checking in after %s</li>
                     </ul>
                     <p style="margin:0 0 14px"><b>Think this is a mistake?</b> If the device missed your scan or a time is wrong,
@@ -216,6 +241,6 @@ public class PunctualityBonusAlertService {
                   </div>
                 </div>
                 """.formatted(monthName, name, String.format("%,.0f", amount), monthName,
-                HtmlUtils.htmlEscape(reason), cutoff, next);
+                HtmlUtils.htmlEscape(reason), lateRule, cutoff, next);
     }
 }

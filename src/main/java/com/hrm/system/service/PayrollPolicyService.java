@@ -142,14 +142,20 @@ public class PayrollPolicyService {
         if (limit != null && (limit < 0 || limit > 600)) {
             throw new IllegalArgumentException("Bonus late limit must be between 0 and 600 minutes");
         }
+        Integer allowed = dto.getBonusAllowedLates();
+        if (allowed != null && (allowed < 0 || allowed > 31)) {
+            throw new IllegalArgumentException("Lates allowed per month must be between 0 and 31");
+        }
         policy.setPunctualityBonusAmount(amount);
         policy.setBonusLateLimitMinutes(limit);
+        policy.setBonusAllowedLates(allowed);
     }
 
     private PayrollPolicyDto mapToDto(PayrollPolicy policy) {
         PayrollPolicyDto dto = new PayrollPolicyDto();
         dto.setPunctualityBonusAmount(policy.getPunctualityBonusAmount());
         dto.setBonusLateLimitMinutes(policy.getBonusLateLimitMinutes());
+        dto.setBonusAllowedLates(policy.getBonusAllowedLates());
         dto.setId(policy.getId());
         dto.setLateDeductionRule(policy.getLateDeductionRule());
         dto.setUnpaidLeaveDeductionRule(policy.getUnpaidLeaveDeductionRule());

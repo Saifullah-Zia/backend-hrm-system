@@ -77,7 +77,7 @@ public class EmployeeProfileController {
         return ResponseEntity.ok(employeeProfileService.getById(id, checkRevealSalary(request)));
     }
 
-    // get profile by user id — employees can see their own salary; admins need OTP for others
+    // get profile by user id - employees can see their own salary; admins need OTP for others
     @GetMapping("/user/{userId}")
     public ResponseEntity<EmployeeProfileDto> getByUserId(
             @PathVariable Long userId,
@@ -188,7 +188,7 @@ public class EmployeeProfileController {
                 .body(data);
     }
 
-    // ── Salary OTP endpoints ──────────────────────────────────────────────────
+    //  Salary OTP endpoints
 
     /**
      * Sends a 6-digit OTP to the currently logged-in admin's email.
